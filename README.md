@@ -75,8 +75,8 @@ place when you click them.
   XChaCha20-Poly1305 under a key derived from your password with Argon2id.
   Nothing readable ever touches the disk, including search data, which lives
   only in memory while the app is unlocked.
-- **Locks itself.** After five idle minutes, when the machine sleeps, and when
-  the session locks. Ctrl+L locks it now.
+- **Locks itself.** After five idle minutes, when the machine sleeps, and the
+  moment you lock the screen. Ctrl+L locks it now.
 - **No recovery.** There is no back door. A forgotten password means the
   journal is gone. Ctrl+Shift+K changes the password when you know the old one.
 - **Privacy mode.** Ctrl+Shift+P hides everything except the last few
@@ -111,7 +111,9 @@ only while the app is unlocked, and never includes private sections.
   `verso ask <question>` answers anything about your recent entries. Both use
   the agent you chose with `omarchy default agent`. Add `--ollama` to keep it on
   your machine with a local model. With a cloud agent, the entries in that
-  period are sent to it, and the command says so each time.
+  period are sent to it, and the command says so each time. Entries are piped
+  to the agent or passed in a file only you can read, never on its command
+  line, so cursor-agent, which only takes a prompt there, is not supported.
 - **MCP server.** `verso mcp` exposes search and read tools to any MCP
   client. For Claude Code: `claude mcp add verso -- verso mcp`.
 - **Plain commands.** `verso search`, `verso read` and `verso days` work

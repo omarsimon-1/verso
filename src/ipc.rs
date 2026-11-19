@@ -450,35 +450,79 @@ fn default_agent() -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// How an agent CLI is handed the prompt. Never as an argument: command lines
+/// can be read by other local users through /proc, and the prompt is journal text.
+enum PromptVia {
+    /// Piped to standard input.
+    Stdin,
+    /// Written to a file only this user can read; `{}` in an argument becomes its path.
+    File,
+}
+
 /// Asks an agent CLI one question without opening its interactive session.
 fn run_agent(agent: &str, prompt: &str) -> Result<String> {
     use std::process::{Command, Stdio};
-    let (args, on_stdin): (&[&str], bool) = match agent {
-        "claude" => (&["-p"], true),
-        "codex" => (&["exec", "-"], true),
-        "gemini" | "copilot" | "cursor-agent" | "pi" | "omp" | "grok" => (&["-p"], false),
-        "opencode" | "crush" => (&["run"], false),
+    const ON_STDIN: &str = "Follow the instructions given on standard input.";
+    const IN_FILE: &str = "Follow the instructions in the attached file.";
+    let (args, via): (&[&str], PromptVia) = match agent {
+        "claude" => (&["-p"], PromptVia::Stdin),
+        "codex" => (&["exec", "-"], PromptVia::Stdin),
+        "copilot" => (&["--silent"], PromptVia::Stdin),
+        "gemini" | "pi" => (&["-p", ON_STDIN], PromptVia::Stdin),
+        "opencode" | "crush" => (&["run", ON_STDIN], PromptVia::Stdin),
+        "grok" => (&["--prompt-file", "{}"], PromptVia::File),
+        "omp" => (&["-p", "@{}", IN_FILE], PromptVia::File),
+        "cursor-agent" => bail!(
+            "cursor-agent can only take a question on its command line, where other users on this machine \
+             could read your entries. Try --agent claude or --ollama."
+        ),
         other => bail!("Verso does not know how to ask {other} a one-off question. Try --agent claude or --ollama."),
     };
+    let file = match via {
+        PromptVia::File => Some(PromptFile::write(prompt)?),
+        PromptVia::Stdin => None,
+    };
     let mut cmd = Command::new(agent);
-    cmd.args(args).current_dir(std::env::temp_dir()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    if on_stdin {
-        cmd.stdin(Stdio::piped());
-    } else {
-        if prompt.len() > 120_000 {
-            bail!("That is too much text to hand to {agent} at once. Try a shorter period.");
-        }
-        cmd.arg(prompt).stdin(Stdio::null());
+    for a in args {
+        match &file {
+            Some(f) => cmd.arg(a.replace("{}", &f.0.to_string_lossy())),
+            None => cmd.arg(a),
+        };
     }
+    cmd.current_dir(std::env::temp_dir()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(if file.is_some() { Stdio::null() } else { Stdio::piped() });
     let mut child = cmd.spawn().map_err(|_| anyhow!("{agent} is not installed on this machine."))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(prompt.as_bytes())?;
     }
     let out = child.wait_with_output()?;
+    drop(file);
     if !out.status.success() {
         bail!("{agent} failed: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// A prompt on disk for agents that cannot read standard input, readable only
+/// by this user and removed as soon as the agent is done with it.
+struct PromptFile(PathBuf);
+
+impl PromptFile {
+    fn write(prompt: &str) -> Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = socket_path().with_file_name(format!("verso-prompt-{}.md", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+        let file = PromptFile(path);
+        f.write_all(prompt.as_bytes())?;
+        Ok(file)
+    }
+}
+
+impl Drop for PromptFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 fn run_ollama(model: Option<String>, prompt: &str) -> Result<String> {

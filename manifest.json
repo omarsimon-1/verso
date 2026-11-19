@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "omarsimon.verso",
   "name": "Verso",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "author": "omarsimon-1",
   "homepage": "https://github.com/omarsimon-1/verso",
   "description": "A private daily journal: just a cursor and text. Encrypted on disk, exportable to markdown, with photos, videos, search and a calendar of the days you wrote. This plugin is the bar button; install the app itself with install.sh from the latest release.",

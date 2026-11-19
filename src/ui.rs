@@ -1397,6 +1397,8 @@ impl Ui {
             while let Ok(note) = rx.try_recv() {
                 if note == "!reload" {
                     u.reload_entries();
+                } else if note == "!lock" {
+                    u.lock();
                 } else {
                     u.set_status(&note);
                 }
@@ -1412,7 +1414,7 @@ impl Ui {
             glib::ControlFlow::Continue
         });
 
-        // Lock when the machine sleeps or the session is locked.
+        // Lock when the machine sleeps or logind locks the session.
         if let Ok(bus) = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE) {
             for (iface, member) in [
                 ("org.freedesktop.login1.Manager", "PrepareForSleep"),
@@ -1433,7 +1435,45 @@ impl Ui {
             }
             std::mem::forget(bus);
         }
+
+        // Omarchy locks the screen itself, without telling logind, so also ask
+        // Hyprland: its monitors report LOCK while a session lock is held.
+        if let Some(sock) = hyprland_socket() {
+            let notes = self.notes.clone();
+            std::thread::spawn(move || {
+                let mut was_locked = false;
+                loop {
+                    let locked = session_locked(&sock);
+                    if locked && !was_locked && notes.send("!lock".into()).is_err() {
+                        break;
+                    }
+                    was_locked = locked;
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            });
+        }
     }
+}
+
+fn hyprland_socket() -> Option<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let instance = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
+    Some(PathBuf::from(runtime).join("hypr").join(instance).join(".socket.sock"))
+}
+
+/// Whether Hyprland holds an ext-session-lock, whichever program took it.
+fn session_locked(sock: &std::path::Path) -> bool {
+    use std::io::{Read, Write};
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(sock) else { return false };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut reply = String::new();
+    if stream.write_all(b"j/monitors").is_err() || stream.read_to_string(&mut reply).is_err() {
+        return false;
+    }
+    let Ok(serde_json::Value::Array(monitors)) = serde_json::from_str(&reply) else { return false };
+    monitors.iter().any(|m| {
+        m["solitaryBlockedBy"].as_array().is_some_and(|why| why.iter().any(|w| w == "LOCK"))
+    })
 }
 
 // ---- text size, calendar and totals ------------------------------------
