@@ -1,6 +1,6 @@
 [package]
 name = "verso"
-version = "0.7.0"
+version = "0.7.1"
 description = "A private daily journal for Omarchy: just a cursor and text."
 license = "MIT"
 repository = "https://github.com/omarsimon-1/verso"
