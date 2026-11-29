@@ -9,6 +9,7 @@ public enum EditorAction: Sendable {
     case toggleBullet
     case insertDivider
     case togglePrivateSection
+    case insertPrompt(String)
 }
 
 /// TextKit 2 AppKit NSTextView tailored for Verso's rich-text-without-visible-markup writing surface.
@@ -21,10 +22,22 @@ final class VersoNSTextView: NSTextView {
     var onHeightChanged: ((CGFloat) -> Void)?
     var onRequestTypewriterScroll: ((Bool) -> Void)?
     var onActivity: (() -> Void)?
+    /// Backspace at the very start of the draft, or ⌘Z with nothing left to undo: asks the
+    /// app to un-finish the entry finished just before. Returns true when it did.
+    var onUndoFinish: (() -> Bool)?
+    var canUndoFinish: (() -> Bool)?
+    /// Text from outside Verso was offered (paste, drop or Services) and refused.
+    var onRefusedText: (() -> Void)?
     var drawStaticCaret: Bool = false
+    var writingAssistance = VersoWritingAssistance() {
+        didSet { if isEditable { writingAssistance.apply(to: self) } }
+    }
 
     private var suppressNotifications = false
     private var lastReportedHeight: CGFloat = 0
+    private var applyingOwnEdit = false
+    /// The draft keeps its own undo history: it is cleared whenever a different entry loads.
+    private let draftUndo = UndoManager()
 
     init(editable: Bool) {
         // Explicitly opt into TextKit 2 via NSTextView(usingTextLayoutManager: true)
@@ -57,9 +70,20 @@ final class VersoNSTextView: NSTextView {
         self.usesFindBar = false
         self.usesInspectorBar = false
         self.importsGraphics = false
+        self.isAutomaticTextCompletionEnabled = false
+        self.inlinePredictionType = .no
+        self.writingToolsBehavior = .none
         if editable {
-            registerForDraggedTypes([.fileURL, .png, .tiff])
+            writingAssistance.apply(to: self)
+            registerForDraggedTypes([.fileURL, .png, .tiff, VersoTypedTextMarker.pasteboardType, .string])
+        } else {
+            self.isContinuousSpellCheckingEnabled = false
+            self.isAutomaticSpellingCorrectionEnabled = false
         }
+    }
+
+    override var undoManager: UndoManager? {
+        isEditable ? draftUndo : super.undoManager
     }
 
     @available(*, unavailable)
@@ -92,6 +116,7 @@ final class VersoNSTextView: NSTextView {
         suppressNotifications = true
         let attr = VersoRichText.attributedString(fromMarkdown: md, style: styleConfig)
         storage.setAttributedString(attr)
+        draftUndo.removeAllActions()
         pendingFormat = nil
         if isEditable {
             setSelectedRange(NSRange(location: storage.length, length: 0))
@@ -111,6 +136,8 @@ final class VersoNSTextView: NSTextView {
         let sel = selectedRange()
         var newSel = sel
         var newTyping: [NSAttributedString.Key: Any]?
+        breakUndoCoalescing()
+        let before = NSAttributedString(attributedString: storage)
 
         switch action {
         case .toggleInline(let tag):
@@ -126,7 +153,15 @@ final class VersoNSTextView: NSTextView {
         case .togglePrivateSection:
             newSel = VersoRichText.togglePrivateSection(in: storage, selection: sel, style: styleConfig)
             pendingFormat = nil
+        case .insertPrompt(let question):
+            newSel = VersoRichText.insertPrompt(question, in: storage, selection: sel, style: styleConfig)
+            pendingFormat = nil
         }
+        registerSnapshotUndo(
+            restoring: before, selection: sel,
+            redo: NSAttributedString(attributedString: storage), redoSelection: newSel,
+            name: action.undoName
+        )
 
         if newSel != sel {
             setSelectedRange(newSel)
@@ -137,6 +172,140 @@ final class VersoNSTextView: NSTextView {
             syncTypingAttributes()
         }
         notifyChange()
+    }
+
+    /// Undo for edits Verso makes itself (formatting, dividers, private marks, prompts and
+    /// whole-unit deletions): restores the full text and selection, and offers redo.
+    private func registerSnapshotUndo(
+        restoring old: NSAttributedString, selection oldSel: NSRange,
+        redo new: NSAttributedString, redoSelection newSel: NSRange,
+        name: String
+    ) {
+        draftUndo.registerUndo(withTarget: self) { tv in
+            tv.applySnapshot(old, selection: oldSel)
+            tv.registerSnapshotUndo(restoring: new, selection: newSel, redo: old, redoSelection: oldSel, name: name)
+        }
+        draftUndo.setActionName(name)
+    }
+
+    private func applySnapshot(_ snap: NSAttributedString, selection: NSRange) {
+        guard let storage = textStorage else { return }
+        suppressNotifications = true
+        storage.setAttributedString(snap)
+        suppressNotifications = false
+        pendingFormat = nil
+        setSelectedRange(NSRange(location: min(selection.location, storage.length), length: 0))
+        syncTypingAttributes()
+        notifyChange()
+    }
+
+    /// Replaces `range` with `text` as one undoable step, outside NSTextView's own typing.
+    private func replaceAsUnit(_ range: NSRange, with text: String, name: String) {
+        guard let storage = textStorage else { return }
+        breakUndoCoalescing()
+        let before = NSAttributedString(attributedString: storage)
+        let oldSel = selectedRange()
+        applyingOwnEdit = true
+        storage.beginEditing()
+        storage.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: typingAttributes))
+        storage.endEditing()
+        applyingOwnEdit = false
+        let newSel = NSRange(location: range.location + (text as NSString).length, length: 0)
+        registerSnapshotUndo(restoring: before, selection: oldSel, redo: NSAttributedString(attributedString: storage), redoSelection: newSel, name: name)
+        setSelectedRange(newSel)
+        pendingFormat = nil
+        syncTypingAttributes()
+        notifyChange()
+    }
+
+    override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        guard isEditable, !applyingOwnEdit, let storage = textStorage, let rep = replacementString else {
+            return super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
+        }
+        if affectedCharRange.length > 0 {
+            let whole = VersoRichText.normalizedDeletion(in: storage, range: affectedCharRange)
+            if whole != affectedCharRange {
+                replaceAsUnit(whole, with: rep, name: rep.isEmpty ? "Delete" : "Typing")
+                return false
+            }
+        } else if !rep.isEmpty {
+            if VersoRichText.isInsideAtomicLine(storage, at: affectedCharRange.location) {
+                NSSound.beep()
+                return false
+            }
+            let adjusted = VersoRichText.adjustedInsertion(rep, in: storage, at: affectedCharRange.location)
+            if adjusted != rep {
+                replaceAsUnit(affectedCharRange, with: adjusted, name: "Typing")
+                return false
+            }
+        }
+        return super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
+    }
+
+    // MARK: - Undo, and un-finishing the entry finished a moment ago
+
+    @objc func undo(_ sender: Any?) {
+        if draftUndo.canUndo {
+            draftUndo.undo()
+        } else if onUndoFinish?() == true {
+            return
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    @objc func redo(_ sender: Any?) {
+        if draftUndo.canRedo { draftUndo.redo() } else { NSSound.beep() }
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        if isEditable, selectedRange() == NSRange(location: 0, length: 0), onUndoFinish?() == true {
+            return
+        }
+        super.deleteBackward(sender)
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(undo(_:)):
+            return isEditable && (draftUndo.canUndo || canUndoFinish?() == true)
+        case #selector(redo(_:)):
+            return isEditable && draftUndo.canRedo
+        case #selector(paste(_:)), #selector(pasteAsPlainText(_:)), #selector(pasteAsRichText(_:)):
+            guard isEditable else { return false }
+            switch VersoPastePolicy.decide(.general) {
+            case .media, .versoText: return true
+            case .refusedText, .nothing: return false
+            }
+        default:
+            return super.validateUserInterfaceItem(item)
+        }
+    }
+
+    // MARK: - Typing (and opt-in auto-capitalisation)
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        guard isEditable, let typed = (string as? String) ?? (string as? NSAttributedString)?.string,
+              writingAssistance.capitalizeSentences || writingAssistance.capitalizeI,
+              !hasMarkedText()
+        else {
+            super.insertText(string, replacementRange: replacementRange)
+            return
+        }
+        let target = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+        let ns = self.string as NSString
+        let before = ns.substring(to: min(target.location, ns.length))
+        if target.length == 0, let fix = VersoAutoCapitalize.adjust(
+            typed: typed,
+            before: before,
+            sentences: writingAssistance.capitalizeSentences,
+            pronounI: writingAssistance.capitalizeI
+        ) {
+            let r = NSRange(location: target.location - fix.replaceBack, length: fix.replaceBack)
+            super.insertText(fix.text, replacementRange: r)
+            return
+        }
+        super.insertText(string, replacementRange: replacementRange)
     }
 
     func syncTypingAttributes() {
@@ -205,16 +374,55 @@ final class VersoNSTextView: NSTextView {
 
     // MARK: - Paste & Continuity Camera
 
+    // Every word in Verso is typed by the writer: text from other apps is refused on every
+    // inbound path (paste, drag, Services). Photos and videos still paste and drop, and text
+    // Verso copied itself (marked with `VersoTypedTextMarker`) pastes back as plain text.
+
     override func paste(_ sender: Any?) {
         guard isEditable else { return }
-        let pb = NSPasteboard.general
-        if handleMediaPasteboard(pb) {
-            return
-        }
-        // Always paste text as plain text so external fonts/colors never leak into Verso
-        if let str = pb.string(forType: .string) {
+        pasteFrom(.general)
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        guard isEditable else { return }
+        pasteFrom(.general)
+    }
+
+    override func pasteAsRichText(_ sender: Any?) {
+        guard isEditable else { return }
+        pasteFrom(.general)
+    }
+
+    @discardableResult
+    func pasteFrom(_ pb: NSPasteboard) -> Bool {
+        switch VersoPastePolicy.decide(pb) {
+        case .media:
+            return handleMediaPasteboard(pb)
+        case .versoText(let str):
+            // Plain text only, so stray fonts or colours never come along.
             insertText(str, replacementRange: selectedRange())
+            return true
+        case .refusedText:
+            onRefusedText?()
+            NSSound.beep()
+            return false
+        case .nothing:
+            return false
         }
+    }
+
+    override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        let ok = super.writeSelection(to: pboard, types: types)
+        if ok { VersoTypedTextMarker.mark(pboard) }
+        return ok
+    }
+
+    override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        if isEditable, VersoPastePolicy.isTextType(type), !VersoTypedTextMarker.isGenuine(pboard) {
+            onRefusedText?()
+            return false
+        }
+        return super.readSelection(from: pboard, type: type)
     }
 
     @discardableResult
@@ -228,8 +436,8 @@ final class VersoNSTextView: NSTextView {
                 return true
             }
         }
-        // Only intercept raw image paste when no plain string is on the pasteboard
-        if pb.string(forType: .string) == nil {
+        // Image data wins over any address or caption text that came along with it.
+        if VersoPastePolicy.hasImageData(pb) {
             if let png = pb.data(forType: .png) {
                 onAttachImageData?(png, "pasted image.png", "png")
                 return true
@@ -265,13 +473,21 @@ final class VersoNSTextView: NSTextView {
         if let returnType, supported.contains(returnType) {
             return self
         }
+        // Services that would type text into the journal are not offered.
+        if let returnType, VersoPastePolicy.isTextType(returnType) {
+            return nil
+        }
         return super.validRequestor(forSendType: sendType, returnType: returnType)
     }
 
     override func readSelection(from pboard: NSPasteboard) -> Bool {
         guard isEditable else { return super.readSelection(from: pboard) }
-        if handleMediaPasteboard(pboard) {
+        if !VersoPastePolicy.mediaFileURLs(pboard).isEmpty || VersoPastePolicy.hasImageData(pboard),
+           handleMediaPasteboard(pboard) {
             return true
+        }
+        if !VersoPastePolicy.hasImageData(pboard) {
+            return false
         }
         if let img = NSImage(pasteboard: pboard),
            let tiff = img.tiffRepresentation,
@@ -287,18 +503,41 @@ final class VersoNSTextView: NSTextView {
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         guard isEditable else { return [] }
-        if sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) {
-            return .copy
+        switch VersoPastePolicy.decide(sender.draggingPasteboard) {
+        case .media: return .copy
+        case .versoText: return super.draggingEntered(sender)
+        case .refusedText, .nothing: return []
         }
-        return super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard isEditable else { return [] }
+        switch VersoPastePolicy.decide(sender.draggingPasteboard) {
+        case .media: return .copy
+        case .versoText: return super.draggingUpdated(sender)
+        case .refusedText, .nothing: return []
+        }
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         guard isEditable else { return false }
-        if handleMediaPasteboard(sender.draggingPasteboard) {
-            return true
+        switch VersoPastePolicy.decide(sender.draggingPasteboard) {
+        case .media: return handleMediaPasteboard(sender.draggingPasteboard)
+        case .versoText: return super.performDragOperation(sender)
+        case .refusedText:
+            onRefusedText?()
+            return false
+        case .nothing: return false
         }
-        return super.performDragOperation(sender)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let menu = super.menu(for: event) else { return nil }
+        // AutoFill (contacts, passwords) would insert text that was not typed.
+        for item in menu.items where item.title.localizedCaseInsensitiveContains("AutoFill") {
+            menu.removeItem(item)
+        }
+        return menu
     }
 
     // MARK: - Layout & Typewriter Scroll
@@ -405,6 +644,10 @@ struct VersoTextEditorView: NSViewRepresentable {
     var onAttachFiles: (([URL]) -> Void)?
     var onAttachImageData: ((Data, String, String) -> Void)?
     var onActivity: (() -> Void)?
+    var writingAssistance = VersoWritingAssistance()
+    var onUndoFinish: (() -> Bool)?
+    var canUndoFinish: (() -> Bool)?
+    var onRefusedText: (() -> Void)?
     @Binding var measuredHeight: CGFloat
 
     func makeCoordinator() -> Coordinator {
@@ -435,6 +678,18 @@ struct VersoTextEditorView: NSViewRepresentable {
         tv.onActivity = { [weak coord = context.coordinator] in
             coord?.parent.onActivity?()
         }
+        tv.onUndoFinish = { [weak coord = context.coordinator] in
+            coord?.parent.onUndoFinish?() ?? false
+        }
+        tv.canUndoFinish = { [weak coord = context.coordinator] in
+            coord?.parent.canUndoFinish?() ?? false
+        }
+        tv.onRefusedText = { [weak coord = context.coordinator] in
+            coord?.parent.onRefusedText?()
+        }
+        if editable {
+            tv.writingAssistance = writingAssistance
+        }
         tv.onRequestTypewriterScroll = { [weak tv] force in
             DispatchQueue.main.async {
                 tv?.scrollCaretToTypewriterBand(force: force)
@@ -461,6 +716,9 @@ struct VersoTextEditorView: NSViewRepresentable {
 
     func updateNSView(_ nsView: VersoNSTextView, context: Context) {
         context.coordinator.parent = self
+        if editable && nsView.writingAssistance != writingAssistance {
+            nsView.writingAssistance = writingAssistance
+        }
         if nsView.drawStaticCaret != drawStaticCaret {
             nsView.drawStaticCaret = drawStaticCaret
             nsView.needsDisplay = true
@@ -525,6 +783,19 @@ struct VersoTextEditorView: NSViewRepresentable {
 
         init(_ parent: VersoTextEditorView) {
             self.parent = parent
+        }
+    }
+}
+
+extension EditorAction {
+    var undoName: String {
+        switch self {
+        case .toggleInline: return "Format"
+        case .setBlock: return "Format"
+        case .toggleBullet: return "Bullet List"
+        case .insertDivider: return "Divider"
+        case .togglePrivateSection: return "Private Section"
+        case .insertPrompt: return "Prompt"
         }
     }
 }
