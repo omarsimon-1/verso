@@ -1,19 +1,46 @@
 //! Rich text with no visible markup: formatting lives in text tags while writing
 //! and becomes markdown only when an entry is stored or exported.
 
+#[cfg(feature = "gui")]
 use std::cell::{Cell, RefCell};
+#[cfg(feature = "gui")]
 use std::rc::Rc;
 
+#[cfg(feature = "gui")]
 use gtk::pango;
+#[cfg(feature = "gui")]
 use gtk::prelude::*;
+use serde::{Deserialize, Serialize};
 
 pub const INLINE: [&str; 4] = ["bold", "italic", "strike", "code"];
 pub const BLOCK: [&str; 3] = ["h1", "h2", "quote"];
-const BULLET: &str = "• ";
-const HR: &str = "────────────";
+pub const BULLET: &str = "• ";
+pub const HR: &str = "────────────";
 /// How a private section is marked in stored markdown, and what the writer sees.
 pub const PRIVATE_MD: &str = "<!--private-->";
-const PRIVATE_TEXT: &str = "private";
+pub const PRIVATE_TEXT: &str = "private";
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MdRun {
+    pub text: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MdLine {
+    PrivateMark,
+    Hr,
+    Text {
+        #[serde(default)]
+        block: Option<String>,
+        #[serde(default)]
+        bullet: bool,
+        #[serde(default)]
+        runs: Vec<MdRun>,
+    },
+}
 
 fn marker(tag: &str) -> &'static str {
     match tag {
@@ -34,42 +61,6 @@ fn block_prefix(tag: &str) -> &'static str {
 
 fn canon(name: &str) -> Option<&'static str> {
     INLINE.iter().chain(BLOCK.iter()).copied().find(|t| *t == name)
-}
-
-pub fn setup_tags(buffer: &gtk::TextBuffer) {
-    buffer.create_tag(Some("bold"), &[("weight", &700i32)]);
-    buffer.create_tag(Some("italic"), &[("style", &pango::Style::Italic)]);
-    buffer.create_tag(Some("strike"), &[("strikethrough", &true)]);
-    buffer.create_tag(Some("code"), &[("family", &"monospace"), ("scale", &0.88f64)]);
-    buffer.create_tag(Some("h1"), &[("scale", &1.3f64), ("weight", &700i32)]);
-    buffer.create_tag(Some("h2"), &[("scale", &1.12f64), ("weight", &700i32)]);
-    buffer.create_tag(Some("privmark"), &[("scale", &0.8f64), ("family", &"monospace")]);
-    buffer.create_tag(Some("veil"), &[("invisible", &true)]);
-    buffer.create_tag(Some("hr"), &[("justification", &gtk::Justification::Center)]);
-    buffer.create_tag(Some("quote"), &[("left-margin", &18i32), ("style", &pango::Style::Italic)]);
-}
-
-fn names_at(iter: &gtk::TextIter) -> Vec<&'static str> {
-    iter.tags()
-        .iter()
-        .filter_map(|t| t.name())
-        .filter_map(|n| canon(n.as_str()))
-        .collect()
-}
-
-fn is_hr(iter: &gtk::TextIter) -> bool {
-    iter.tags().iter().any(|t| t.name().is_some_and(|n| n == "hr"))
-}
-
-fn line_has_tag(start: &gtk::TextIter, end: &gtk::TextIter, name: &str) -> bool {
-    let mut it = *start;
-    while it < *end {
-        if it.tags().iter().any(|t| t.name().is_some_and(|n| n == name)) {
-            return true;
-        }
-        it.forward_char();
-    }
-    false
 }
 
 fn escape(text: &str) -> String {
@@ -111,50 +102,7 @@ fn emit_run(out: &mut String, stack: &mut Vec<&'static str>, set: &[&'static str
     out.push_str(&escape(&text[lead..]));
 }
 
-pub fn to_markdown(buffer: &gtk::TextBuffer) -> String {
-    let mut lines = Vec::new();
-    for i in 0..buffer.line_count() {
-        let Some(start) = buffer.iter_at_line(i) else { continue };
-        let mut end = start;
-        if !end.ends_line() {
-            end.forward_to_line_end();
-        }
-        let mut line = String::new();
-        if line_has_tag(&start, &end, "privmark") {
-            lines.push(PRIVATE_MD.to_string());
-            continue;
-        }
-        if start != end && is_hr(&start) {
-            lines.push("***".to_string());
-            continue;
-        }
-        if start != end {
-            if let Some(b) = names_at(&start).into_iter().find(|t| BLOCK.contains(t)) {
-                line.push_str(block_prefix(b));
-            }
-        }
-        let mut cur = start;
-        if buffer.text(&start, &end, true).starts_with(BULLET) {
-            line.push_str("- ");
-            cur.forward_chars(2);
-        }
-        let mut stack: Vec<&'static str> = Vec::new();
-        while cur < end {
-            let mut next = cur;
-            if !next.forward_to_tag_toggle(None::<&gtk::TextTag>) || next > end || next == cur {
-                next = end;
-            }
-            let set: Vec<&'static str> = names_at(&cur).into_iter().filter(|t| INLINE.contains(t)).collect();
-            emit_run(&mut line, &mut stack, &set, buffer.text(&cur, &next, true).as_str());
-            cur = next;
-        }
-        close_from(&mut line, &mut stack, 0);
-        lines.push(line);
-    }
-    lines.join("\n")
-}
-
-fn parse_inline(text: &str) -> Vec<(String, Vec<&'static str>)> {
+pub fn parse_inline(text: &str) -> Vec<(String, Vec<&'static str>)> {
     let chars: Vec<char> = text.chars().collect();
     let mut runs = Vec::new();
     let mut cur = String::new();
@@ -202,6 +150,164 @@ fn parse_inline(text: &str) -> Vec<(String, Vec<&'static str>)> {
     runs
 }
 
+/// Pure-Rust parser matching GTK `load_markdown` line-for-line, usable by FFI clients.
+pub fn parse_markdown(md: &str) -> Vec<MdLine> {
+    let mut out = Vec::new();
+    for raw in md.split('\n') {
+        if raw == PRIVATE_MD {
+            out.push(MdLine::PrivateMark);
+            continue;
+        }
+        if raw == "***" {
+            out.push(MdLine::Hr);
+            continue;
+        }
+        let mut line = raw;
+        let mut block = None;
+        for b in BLOCK {
+            if let Some(rest) = line.strip_prefix(block_prefix(b)) {
+                block = Some(b.to_string());
+                line = rest;
+                break;
+            }
+        }
+        let (bullet, line) = match line.strip_prefix("- ") {
+            Some(rest) => (true, rest),
+            None => (false, line),
+        };
+        let runs = parse_inline(line)
+            .into_iter()
+            .map(|(text, tags)| MdRun {
+                text,
+                tags: tags.into_iter().map(str::to_string).collect(),
+            })
+            .collect();
+        out.push(MdLine::Text { block, bullet, runs });
+    }
+    out
+}
+
+/// Pure-Rust serializer matching GTK `to_markdown` line-for-line, usable by FFI clients.
+pub fn serialize_markdown(lines: &[MdLine]) -> String {
+    let mut out = Vec::with_capacity(lines.len());
+    for l in lines {
+        match l {
+            MdLine::PrivateMark => out.push(PRIVATE_MD.to_string()),
+            MdLine::Hr => out.push("***".to_string()),
+            MdLine::Text { block, bullet, runs } => {
+                let mut s = String::new();
+                let has_content = *bullet || runs.iter().any(|r| !r.text.is_empty());
+                if has_content {
+                    if let Some(b) = block.as_deref().and_then(canon).filter(|t| BLOCK.contains(t)) {
+                        s.push_str(block_prefix(b));
+                    }
+                }
+                if *bullet {
+                    s.push_str("- ");
+                }
+                let mut stack: Vec<&'static str> = Vec::new();
+                for r in runs {
+                    let set: Vec<&'static str> = r
+                        .tags
+                        .iter()
+                        .filter_map(|t| canon(t))
+                        .filter(|t| INLINE.contains(t))
+                        .collect();
+                    emit_run(&mut s, &mut stack, &set, &r.text);
+                }
+                close_from(&mut s, &mut stack, 0);
+                out.push(s);
+            }
+        }
+    }
+    out.join("\n")
+}
+
+#[cfg(feature = "gui")]
+pub fn setup_tags(buffer: &gtk::TextBuffer) {
+    buffer.create_tag(Some("bold"), &[("weight", &700i32)]);
+    buffer.create_tag(Some("italic"), &[("style", &pango::Style::Italic)]);
+    buffer.create_tag(Some("strike"), &[("strikethrough", &true)]);
+    buffer.create_tag(Some("code"), &[("family", &"monospace"), ("scale", &0.88f64)]);
+    buffer.create_tag(Some("h1"), &[("scale", &1.3f64), ("weight", &700i32)]);
+    buffer.create_tag(Some("h2"), &[("scale", &1.12f64), ("weight", &700i32)]);
+    buffer.create_tag(Some("privmark"), &[("scale", &0.8f64), ("family", &"monospace")]);
+    buffer.create_tag(Some("veil"), &[("invisible", &true)]);
+    buffer.create_tag(Some("hr"), &[("justification", &gtk::Justification::Center)]);
+    buffer.create_tag(Some("quote"), &[("left-margin", &18i32), ("style", &pango::Style::Italic)]);
+}
+
+#[cfg(feature = "gui")]
+fn names_at(iter: &gtk::TextIter) -> Vec<&'static str> {
+    iter.tags()
+        .iter()
+        .filter_map(|t| t.name())
+        .filter_map(|n| canon(n.as_str()))
+        .collect()
+}
+
+#[cfg(feature = "gui")]
+fn is_hr(iter: &gtk::TextIter) -> bool {
+    iter.tags().iter().any(|t| t.name().is_some_and(|n| n == "hr"))
+}
+
+#[cfg(feature = "gui")]
+fn line_has_tag(start: &gtk::TextIter, end: &gtk::TextIter, name: &str) -> bool {
+    let mut it = *start;
+    while it < *end {
+        if it.tags().iter().any(|t| t.name().is_some_and(|n| n == name)) {
+            return true;
+        }
+        it.forward_char();
+    }
+    false
+}
+
+#[cfg(feature = "gui")]
+pub fn to_markdown(buffer: &gtk::TextBuffer) -> String {
+    let mut lines = Vec::new();
+    for i in 0..buffer.line_count() {
+        let Some(start) = buffer.iter_at_line(i) else { continue };
+        let mut end = start;
+        if !end.ends_line() {
+            end.forward_to_line_end();
+        }
+        let mut line = String::new();
+        if line_has_tag(&start, &end, "privmark") {
+            lines.push(PRIVATE_MD.to_string());
+            continue;
+        }
+        if start != end && is_hr(&start) {
+            lines.push("***".to_string());
+            continue;
+        }
+        if start != end {
+            if let Some(b) = names_at(&start).into_iter().find(|t| BLOCK.contains(t)) {
+                line.push_str(block_prefix(b));
+            }
+        }
+        let mut cur = start;
+        if buffer.text(&start, &end, true).starts_with(BULLET) {
+            line.push_str("- ");
+            cur.forward_chars(2);
+        }
+        let mut stack: Vec<&'static str> = Vec::new();
+        while cur < end {
+            let mut next = cur;
+            if !next.forward_to_tag_toggle(None::<&gtk::TextTag>) || next > end || next == cur {
+                next = end;
+            }
+            let set: Vec<&'static str> = names_at(&cur).into_iter().filter(|t| INLINE.contains(t)).collect();
+            emit_run(&mut line, &mut stack, &set, buffer.text(&cur, &next, true).as_str());
+            cur = next;
+        }
+        close_from(&mut line, &mut stack, 0);
+        lines.push(line);
+    }
+    lines.join("\n")
+}
+
+#[cfg(feature = "gui")]
 pub fn load_markdown(buffer: &gtk::TextBuffer, md: &str) {
     buffer.begin_irreversible_action();
     buffer.set_text("");
@@ -243,6 +349,7 @@ pub fn load_markdown(buffer: &gtk::TextBuffer, md: &str) {
 }
 
 /// Keyboard-driven formatting for one editable buffer.
+#[cfg(feature = "gui")]
 pub struct Fmt {
     buffer: gtk::TextBuffer,
     /// Formatting chosen at a cursor position before anything is typed there.
@@ -251,6 +358,7 @@ pub struct Fmt {
     raw: Cell<bool>,
 }
 
+#[cfg(feature = "gui")]
 impl Fmt {
     pub fn attach(buffer: &gtk::TextBuffer) -> Rc<Fmt> {
         let fmt = Rc::new(Fmt { buffer: buffer.clone(), pending: RefCell::new(None), inserted: Cell::new(None), raw: Cell::new(false) });
@@ -487,6 +595,24 @@ impl Fmt {
 mod tests {
     use super::*;
 
+    #[test]
+    fn pure_markdown_roundtrips() {
+        for md in [
+            "plain text",
+            "some **bold** and *italic* and ~~gone~~ and `code`",
+            "**bold *both* bold**",
+            "# Title\n## Sub\n> quoted *line*\n- one\n- **two**\n\nlast",
+            "literal \\* star and \\\\ slash",
+            "above\n***\nbelow",
+            "open\n***\n<!--private-->\nsecret\n***\nopen again",
+            "",
+        ] {
+            let parsed = parse_markdown(md);
+            assert_eq!(serialize_markdown(&parsed), md);
+        }
+    }
+
+    #[cfg(feature = "gui")]
     fn roundtrip(md: &str) -> String {
         let b = gtk::TextBuffer::new(None);
         setup_tags(&b);
@@ -494,6 +620,7 @@ mod tests {
         to_markdown(&b)
     }
 
+    #[cfg(feature = "gui")]
     #[test]
     fn markdown_roundtrips() {
         if gtk::init().is_err() {
@@ -514,6 +641,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "gui")]
     #[test]
     fn typing_follows_shortcuts() {
         if gtk::init().is_err() {

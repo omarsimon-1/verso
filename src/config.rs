@@ -2,7 +2,10 @@
 
 use std::path::PathBuf;
 
-pub fn file(name: &str) -> PathBuf {
+pub fn dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("VERSO_CONFIG_DIR") {
+        return PathBuf::from(d);
+    }
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
@@ -10,7 +13,11 @@ pub fn file(name: &str) -> PathBuf {
     crate::vault::adopt(&base.join("jot"), &dir, |old| {
         ["font-size", "veil-chars", "sync-host", "backup-dir"].iter().any(|f| old.join(f).is_file())
     });
-    dir.join(name)
+    dir
+}
+
+pub fn file(name: &str) -> PathBuf {
+    dir().join(name)
 }
 
 pub fn get(name: &str) -> Option<String> {

@@ -336,6 +336,12 @@ impl Vault {
         self.new_media("pasted image.png", "png", false, bytes)
     }
 
+    pub fn import_bytes(&self, name: &str, ext: &str, video: bool, bytes: &[u8]) -> Result<Media> {
+        let ext = ext.trim_start_matches('.').to_lowercase();
+        let ext = if ext.is_empty() { "bin" } else { ext.as_str() };
+        self.new_media(name, ext, video, bytes)
+    }
+
     pub fn read_media(&self, file: &str) -> Result<Vec<u8>> {
         let mut out = Vec::new();
         decrypt_stream(&self.key, BufReader::new(fs::File::open(self.media_path(file)?)?), &mut out)?;
@@ -369,6 +375,12 @@ impl Vault {
 
 fn vault_id(meta_json: &[u8]) -> Option<String> {
     serde_json::from_slice::<Meta>(meta_json).ok().map(|m| m.id)
+}
+
+pub fn read_vault_id(dir: &Path) -> Option<String> {
+    let bytes = fs::read(dir.join("vault.json")).ok()?;
+    let id = vault_id(&bytes)?;
+    (!id.is_empty()).then_some(id)
 }
 
 fn vault_files(dir: &Path) -> Vec<PathBuf> {
@@ -553,6 +565,7 @@ mod tests {
     }
 
     /// Builds a throwaway demo vault at $VERSO_DIR (password "demo") for visual checks.
+    #[cfg(feature = "gui")]
     #[test]
     #[ignore]
     fn seed_demo() {

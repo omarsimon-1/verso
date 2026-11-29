@@ -22,6 +22,23 @@ pub struct Shared {
 pub type SharedRef = Arc<Mutex<Shared>>;
 
 pub fn socket_path() -> PathBuf {
+    if let Some(p) = std::env::var_os("VERSO_SOCKET") {
+        let pb = PathBuf::from(&p);
+        if pb.is_absolute() {
+            if let Some(parent) = pb.parent() {
+                let _ = crate::vault::private_dir(parent);
+            }
+            return pb;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join("Library/Caches/Verso")
+        });
+    #[cfg(not(target_os = "macos"))]
     let base = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join(format!("verso-{}", std::env::var("USER").unwrap_or_default())));
@@ -191,14 +208,32 @@ fn handle(shared: &SharedRef, req: &Value, note: &Sender<String>) -> Result<Valu
 }
 
 pub fn serve(shared: SharedRef, note: Sender<String>) -> Result<()> {
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _ = serve_cancellable(shared, note, stop)?;
+    Ok(())
+}
+
+pub fn serve_cancellable(
+    shared: SharedRef,
+    note: Sender<String>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+) -> Result<PathBuf> {
+    use std::sync::atomic::Ordering;
     let path = socket_path();
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path)?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    let sock_path = path.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
             let mut line = String::new();
             if BufReader::new(&stream).read_line(&mut line).is_err() {
+                continue;
+            }
+            if line.trim().is_empty() {
                 continue;
             }
             let reply = match serde_json::from_str::<Value>(&line)
@@ -213,8 +248,9 @@ pub fn serve(shared: SharedRef, note: Sender<String>) -> Result<()> {
             };
             let _ = writeln!(&stream, "{reply}");
         }
+        let _ = std::fs::remove_file(&sock_path);
     });
-    Ok(())
+    Ok(path)
 }
 
 pub fn request(req: &Value) -> Result<Value> {
@@ -442,12 +478,22 @@ fn ollama(method: &str, path: &str, body: &str) -> Result<Value> {
     Ok(v)
 }
 
-/// The coding agent chosen with `omarchy default agent`.
+/// The coding agent chosen with `omarchy default agent` (or configured / `claude` on macOS).
 fn default_agent() -> Option<String> {
-    let home = std::env::var_os("HOME")?;
-    let file = std::path::Path::new(&home).join(".config/omarchy/defaults/agent");
-    let name = std::fs::read_to_string(file).ok()?.lines().next()?.trim().to_string();
-    (!name.is_empty()).then_some(name)
+    if let Some(home) = std::env::var_os("HOME") {
+        let file = std::path::Path::new(&home).join(".config/omarchy/defaults/agent");
+        if let Ok(text) = std::fs::read_to_string(file) {
+            if let Some(name) = text.lines().next().map(str::trim).filter(|s| !s.is_empty()) {
+                return Some(name.to_string());
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return crate::config::get("agent").or_else(|| Some("claude".to_string()));
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 /// How an agent CLI is handed the prompt. Never as an argument: command lines

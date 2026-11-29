@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "crates/verso-ffi"]
+default-members = ["."]
+
 [package]
 name = "verso"
 version = "0.7.1"
@@ -6,12 +10,16 @@ license = "MIT"
 repository = "https://github.com/omarsimon-1/verso"
 edition = "2024"
 
+[features]
+default = ["gui"]
+gui = ["dep:gtk"]
+
 [dependencies]
 anyhow = "1.0.104"
 argon2 = "0.5"
 chacha20poly1305 = { version = "0.10", features = ["stream"] }
 chrono = { version = "0.4.45", features = ["serde"] }
-gtk = { version = "0.11.5", package = "gtk4", features = ["v4_14"] }
+gtk = { version = "0.11.5", package = "gtk4", features = ["v4_14"], optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 zeroize = "1.9.1"
