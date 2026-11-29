@@ -53,7 +53,8 @@ pub fn plain(text: &str) -> String {
         if n > 0 {
             out.push('\n');
         }
-        let line = if line == "***" || line == crate::markdown::PRIVATE_MD { "" } else { line };
+        let hidden = line == "***" || line == crate::markdown::PRIVATE_MD || crate::markdown::is_prompt_line(line);
+        let line = if hidden { "" } else { line };
         let line = ["## ", "# ", "> "].iter().find_map(|p| line.strip_prefix(p)).unwrap_or(line);
         let mut chars = line.chars();
         while let Some(c) = chars.next() {
@@ -91,9 +92,17 @@ pub fn snippet(text: &str, query_lower: &str) -> Option<String> {
     Some(s)
 }
 
-/// An entry's text with its private sections removed. Sections are separated by
-/// divider lines; `None` means every section was private, so the entry is withheld.
+/// An entry's text with its private sections and agent-written prompt lines removed.
+/// Sections are separated by divider lines; `None` means every section was private,
+/// so the entry is withheld.
 pub fn public_text(text: &str) -> Option<String> {
+    let own: String;
+    let text = if text.split('\n').any(crate::markdown::is_prompt_line) {
+        own = text.split('\n').filter(|l| !crate::markdown::is_prompt_line(l)).collect::<Vec<_>>().join("\n");
+        own.as_str()
+    } else {
+        text
+    };
     if !text.lines().any(|l| l == crate::markdown::PRIVATE_MD) {
         return Some(text.to_string());
     }
@@ -651,5 +660,16 @@ mod tests {
         );
         assert_eq!(public_text("<!--private-->\nsecret\n***\nwork").as_deref(), Some("work"));
         assert!(!plain("<!--private-->\nx").contains("private"));
+    }
+
+    #[test]
+    fn prompt_lines_are_not_the_writers_words() {
+        let text = "<!--prompt--> A year ago you felt stuck; how now?\nbetter, mostly";
+        assert_eq!(public_text(text).as_deref(), Some("better, mostly"));
+        assert_eq!(plain(text), "\nbetter, mostly");
+        assert_eq!(
+            public_text("<!--prompt--> q\n***\n<!--private-->\nsecret").as_deref(),
+            Some("")
+        );
     }
 }

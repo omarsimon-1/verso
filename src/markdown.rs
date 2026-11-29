@@ -19,6 +19,13 @@ pub const HR: &str = "────────────";
 /// How a private section is marked in stored markdown, and what the writer sees.
 pub const PRIVATE_MD: &str = "<!--private-->";
 pub const PRIVATE_TEXT: &str = "private";
+/// Starts a line holding a question written by an agent ("Prompt me" on macOS),
+/// not by the writer. Such lines are never counted, searched or sent to agents.
+pub const PROMPT_MD: &str = "<!--prompt-->";
+
+pub fn is_prompt_line(line: &str) -> bool {
+    line.starts_with(PROMPT_MD)
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MdRun {
@@ -32,6 +39,10 @@ pub struct MdRun {
 pub enum MdLine {
     PrivateMark,
     Hr,
+    Prompt {
+        #[serde(default)]
+        text: String,
+    },
     Text {
         #[serde(default)]
         block: Option<String>,
@@ -162,6 +173,10 @@ pub fn parse_markdown(md: &str) -> Vec<MdLine> {
             out.push(MdLine::Hr);
             continue;
         }
+        if let Some(rest) = raw.strip_prefix(PROMPT_MD) {
+            out.push(MdLine::Prompt { text: rest.trim().to_string() });
+            continue;
+        }
         let mut line = raw;
         let mut block = None;
         for b in BLOCK {
@@ -194,6 +209,10 @@ pub fn serialize_markdown(lines: &[MdLine]) -> String {
         match l {
             MdLine::PrivateMark => out.push(PRIVATE_MD.to_string()),
             MdLine::Hr => out.push("***".to_string()),
+            MdLine::Prompt { text } => {
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                out.push(if text.is_empty() { PROMPT_MD.to_string() } else { format!("{PROMPT_MD} {text}") });
+            }
             MdLine::Text { block, bullet, runs } => {
                 let mut s = String::new();
                 let has_content = *bullet || runs.iter().any(|r| !r.text.is_empty());
@@ -605,11 +624,16 @@ mod tests {
             "literal \\* star and \\\\ slash",
             "above\n***\nbelow",
             "open\n***\n<!--private-->\nsecret\n***\nopen again",
+            "<!--prompt--> A year ago you felt *stuck*; how is it now?\nmy answer",
             "",
         ] {
             let parsed = parse_markdown(md);
             assert_eq!(serialize_markdown(&parsed), md);
         }
+        assert_eq!(
+            parse_markdown("<!--prompt--> How do you feel now?")[0],
+            MdLine::Prompt { text: "How do you feel now?".into() }
+        );
     }
 
     #[cfg(feature = "gui")]

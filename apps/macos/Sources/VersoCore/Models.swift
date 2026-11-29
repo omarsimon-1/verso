@@ -284,12 +284,14 @@ public struct VersoMdRun: Codable, Equatable, Sendable {
 public enum VersoMdLine: Equatable, Sendable {
     case privateMark
     case hr
+    /// A question written by an agent ("Prompt me"), stored as `<!--prompt--> …`.
+    case prompt(String)
     case text(block: String?, bullet: Bool, runs: [VersoMdRun])
 }
 
 extension VersoMdLine: Codable {
     private enum CodingKeys: String, CodingKey {
-        case kind, block, bullet, runs
+        case kind, block, bullet, runs, text
     }
 
     public init(from decoder: Decoder) throws {
@@ -300,6 +302,8 @@ extension VersoMdLine: Codable {
             self = .privateMark
         case "hr":
             self = .hr
+        case "prompt":
+            self = .prompt(try c.decodeIfPresent(String.self, forKey: .text) ?? "")
         default:
             let block = try c.decodeIfPresent(String.self, forKey: .block)
             let bullet = try c.decodeIfPresent(Bool.self, forKey: .bullet) ?? false
@@ -315,6 +319,9 @@ extension VersoMdLine: Codable {
             try c.encode("private_mark", forKey: .kind)
         case .hr:
             try c.encode("hr", forKey: .kind)
+        case let .prompt(text):
+            try c.encode("prompt", forKey: .kind)
+            try c.encode(text, forKey: .text)
         case let .text(block, bullet, runs):
             try c.encode("text", forKey: .kind)
             try c.encodeIfPresent(block, forKey: .block)
@@ -340,7 +347,9 @@ public struct VersoJournalStats: Equatable, Sendable {
         today: VersoDayKey = .today()
     ) -> VersoJournalStats {
         var byDay: [VersoDayKey: [VersoEntry]] = [:]
-        for e in entries {
+        // Agent-written prompts are not the writer's words: an entry holding nothing
+        // else does not count as a written day.
+        for e in entries where e.hasAuthoredContent {
             byDay[e.dayKey, default: []].append(e)
         }
         let sortedDays = byDay.keys.sorted()

@@ -6,6 +6,8 @@ public extension NSAttributedString.Key {
     static let versoBlock = NSAttributedString.Key("app.verso.block")
     static let versoHR = NSAttributedString.Key("app.verso.hr")
     static let versoPrivateMark = NSAttributedString.Key("app.verso.privmark")
+    /// "label" or "text": an agent-written question line, styled apart from the writer's words.
+    static let versoPrompt = NSAttributedString.Key("app.verso.prompt")
 }
 
 public struct VersoStyleConfig: Sendable {
@@ -66,11 +68,24 @@ public struct VersoStyleConfig: Sendable {
         inline: Set<String> = [],
         block: String? = nil,
         isHR: Bool = false,
-        isPrivateMark: Bool = false
+        isPrivateMark: Bool = false,
+        prompt: String? = nil
     ) -> [NSAttributedString.Key: Any] {
         let para = NSMutableParagraphStyle()
         para.lineHeightMultiple = 1.55
         para.lineBreakMode = .byWordWrapping
+
+        if let prompt {
+            para.lineHeightMultiple = 1.4
+            para.paragraphSpacing = fontSize * 0.5
+            let isLabel = prompt == "label"
+            return [
+                .font: monoFont(size: fontSize * (isLabel ? 0.74 : 0.86)),
+                .foregroundColor: isLabel ? mutedColor.withAlphaComponent(0.75) : mutedColor,
+                .paragraphStyle: para,
+                .versoPrompt: prompt,
+            ]
+        }
 
         if isPrivateMark {
             return [
@@ -156,6 +171,8 @@ public enum VersoRichText {
                     string: VersoText.hrDisplayText,
                     attributes: style.attributes(isHR: true)
                 ))
+            case let .prompt(text):
+                out.append(promptLine(text, style: style))
             case let .text(block, bullet, runs):
                 if bullet {
                     out.append(NSAttributedString(
@@ -172,6 +189,16 @@ public enum VersoRichText {
                 }
             }
         }
+        return out
+    }
+
+    /// The display form of an agent-written question: a quiet label, then the question.
+    public static func promptLine(_ text: String, style: VersoStyleConfig) -> NSAttributedString {
+        let out = NSMutableAttributedString(
+            string: VersoText.promptDisplayLabel,
+            attributes: style.attributes(prompt: "label")
+        )
+        out.append(NSAttributedString(string: text, attributes: style.attributes(prompt: "text")))
         return out
     }
 
@@ -212,6 +239,14 @@ public enum VersoRichText {
 
             if lineHasFlag(attributed, in: range, key: .versoPrivateMark) {
                 mdLines.append(.privateMark)
+                continue
+            }
+            if attributed.attribute(.versoPrompt, at: range.location, effectiveRange: nil) != nil {
+                var text = ""
+                attributed.enumerateAttribute(.versoPrompt, in: range, options: []) { val, r, _ in
+                    if (val as? String) == "text" { text += ns.substring(with: r) }
+                }
+                mdLines.append(.prompt(text))
                 continue
             }
             if (attributed.attribute(.versoHR, at: range.location, effectiveRange: nil) as? Bool) == true {
@@ -263,7 +298,8 @@ public enum VersoRichText {
             let isHR = (attrs[.versoHR] as? Bool) == true
             let inline = attrs[.versoInline] as? Set<String> ?? []
             let block = attrs[.versoBlock] as? String
-            let fresh = style.attributes(inline: inline, block: block, isHR: isHR, isPrivateMark: isPriv)
+            let prompt = attrs[.versoPrompt] as? String
+            let fresh = style.attributes(inline: inline, block: block, isHR: isHR, isPrivateMark: isPriv, prompt: prompt)
             storage.setAttributes(fresh, range: eff)
             loc = NSMaxRange(eff)
         }
@@ -288,7 +324,8 @@ public enum VersoRichText {
         let prev = clamped - 1
         let isPriv = (storage.attribute(.versoPrivateMark, at: prev, effectiveRange: nil) as? Bool) == true
         let isHR = (storage.attribute(.versoHR, at: prev, effectiveRange: nil) as? Bool) == true
-        if isPriv || isHR {
+        let isPrompt = storage.attribute(.versoPrompt, at: prev, effectiveRange: nil) != nil
+        if isPriv || isHR || isPrompt {
             return ([], nil)
         }
         let inline = storage.attribute(.versoInline, at: prev, effectiveRange: nil) as? Set<String> ?? []
@@ -314,7 +351,7 @@ public enum VersoRichText {
                 let attrs = storage.attributes(at: loc, longestEffectiveRange: &eff, in: NSRange(location: loc, length: end - loc))
                 let isPriv = (attrs[.versoPrivateMark] as? Bool) == true
                 let isHR = (attrs[.versoHR] as? Bool) == true
-                if !isPriv && !isHR {
+                if !isPriv && !isHR && attrs[.versoPrompt] == nil {
                     var inline = attrs[.versoInline] as? Set<String> ?? []
                     if remove { inline.remove(tag) } else { inline.insert(tag) }
                     let block = attrs[.versoBlock] as? String
@@ -360,7 +397,8 @@ public enum VersoRichText {
             }
             let isPriv = lineHasFlag(storage, in: lineRange, key: .versoPrivateMark)
             let isHR = (storage.attribute(.versoHR, at: lineRange.location, effectiveRange: nil) as? Bool) == true
-            if isPriv || isHR { continue }
+            let isPrompt = storage.attribute(.versoPrompt, at: lineRange.location, effectiveRange: nil) != nil
+            if isPriv || isHR || isPrompt { continue }
 
             let had = blockName != nil && (storage.attribute(.versoBlock, at: lineRange.location, effectiveRange: nil) as? String) == blockName
             let targetBlock = had ? nil : blockName
@@ -525,6 +563,102 @@ public enum VersoRichText {
             let newLoc = selection.location >= insertLoc ? selection.location + piece.length : selection.location
             return NSRange(location: min(newLoc, storage.length), length: 0)
         }
+    }
+
+    // MARK: - Atomic lines (divider, private mark, agent prompt)
+
+    /// Content ranges (without newline) of lines that behave as one unit: a divider,
+    /// a private-section mark, or an agent-written prompt.
+    public static func atomicLineRanges(in storage: NSAttributedString) -> [NSRange] {
+        let ns = storage.string as NSString
+        return allLineContentRanges(ns: ns).filter { r in
+            guard r.length > 0 else { return false }
+            return isAtomic(storage, at: r.location)
+        }
+    }
+
+    private static func isAtomic(_ storage: NSAttributedString, at loc: Int) -> Bool {
+        let a = storage.attributes(at: loc, effectiveRange: nil)
+        return (a[.versoHR] as? Bool) == true
+            || (a[.versoPrivateMark] as? Bool) == true
+            || a[.versoPrompt] != nil
+    }
+
+    /// Widens (or trims) a deletion so dividers, private marks and prompts are removed
+    /// whole, never leaving broken dashes or merging a rule into a line of text.
+    /// Backspace at the start of the line after a unit, Backspace or Forward Delete on
+    /// the unit itself, and any selection touching it all remove the unit with one newline.
+    public static func normalizedDeletion(in storage: NSAttributedString, range: NSRange) -> NSRange {
+        guard range.length > 0 else { return range }
+        let ns = storage.string as NSString
+        let len = ns.length
+        var d = range
+        for u in atomicLineRanges(in: storage) {
+            let a = u.location
+            let b = NSMaxRange(u)
+            let hasTrailingNL = b < len && ns.character(at: b) == 10
+            let unitWithNL: NSRange = hasTrailingNL
+                ? NSRange(location: a, length: b - a + 1)
+                : (a > 0 ? NSRange(location: a - 1, length: b - a + 1) : u)
+            if d.location < b && NSMaxRange(d) > a {
+                // Touches the unit itself.
+                d = NSUnionRange(d, unitWithNL)
+            } else if d.location == b && hasTrailingNL {
+                // Deletes the newline after the unit: Backspace from the next line's start.
+                d = NSUnionRange(d, u)
+            } else if NSMaxRange(d) == a && a > 0 {
+                // Deletes the newline before the unit.
+                if d.length == 1 {
+                    d = unitWithNL
+                } else {
+                    let lineStart = ns.lineRange(for: NSRange(location: d.location, length: 0)).location
+                    if d.location != lineStart { d.length -= 1 }
+                }
+            }
+        }
+        return d
+    }
+
+    /// Text typed directly after (or before) a unit on its own line moves to a line of its
+    /// own, so it is never swallowed into a divider when stored.
+    public static func adjustedInsertion(_ text: String, in storage: NSAttributedString, at loc: Int) -> String {
+        guard !text.isEmpty else { return text }
+        for u in atomicLineRanges(in: storage) {
+            if loc == NSMaxRange(u) && !text.hasPrefix("\n") { return "\n" + text }
+            if loc == u.location && !text.hasSuffix("\n") { return text + "\n" }
+        }
+        return text
+    }
+
+    /// True when `loc` falls strictly inside a unit, where typing is not allowed.
+    public static func isInsideAtomicLine(_ storage: NSAttributedString, at loc: Int) -> Bool {
+        atomicLineRanges(in: storage).contains { loc > $0.location && loc < NSMaxRange($0) }
+    }
+
+    /// Inserts an agent-written question on a line of its own at the cursor's line and
+    /// returns the cursor on an empty line just below it, ready for the writer's answer.
+    public static func insertPrompt(
+        _ question: String,
+        in storage: NSTextStorage,
+        selection: NSRange,
+        style: VersoStyleConfig
+    ) -> NSRange {
+        let ns = storage.string as NSString
+        let clean = question.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        let lineRange = lineContentRange(ns: ns, at: selection.location)
+        let lineEmpty = lineRange.length == 0
+        let insertAt = lineEmpty ? lineRange.location : NSMaxRange(lineRange)
+        let piece = NSMutableAttributedString()
+        if !lineEmpty {
+            piece.append(NSAttributedString(string: "\n", attributes: style.attributes()))
+        }
+        piece.append(promptLine(clean, style: style))
+        piece.append(NSAttributedString(string: "\n", attributes: style.attributes()))
+        storage.beginEditing()
+        storage.insert(piece, at: insertAt)
+        storage.endEditing()
+        let cursor = insertAt + piece.length
+        return NSRange(location: min(cursor, storage.length), length: 0)
     }
 
     public static func activeFormat(

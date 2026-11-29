@@ -79,6 +79,39 @@ public enum VersoText {
     public static let privateDisplayText = "private"
     public static let bulletDisplayPrefix = "• "
     public static let hrDisplayText = "────────────"
+    public static let promptMarkerMD = "<!--prompt-->"
+    /// Shown (never stored) before an agent-written question so it cannot pass for the writer's words.
+    public static let promptDisplayLabel = "a question for you · "
+
+    public static func isPromptLine(_ line: Substring) -> Bool {
+        line.hasPrefix(promptMarkerMD)
+    }
+
+    /// Markdown with every agent-written prompt line removed.
+    public static func withoutPrompts(_ md: String) -> String {
+        guard md.contains(promptMarkerMD) else { return md }
+        return md.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !isPromptLine($0) }
+            .joined(separator: "\n")
+    }
+
+    /// One readable line for previews and tickers: headings, paragraphs and list items
+    /// are separated by " · " so a title never runs into its body; entries by " — ".
+    public static func previewLine(_ entries: [VersoEntry], limit: Int = 400) -> String {
+        var parts: [String] = []
+        for e in entries {
+            var lines: [String] = []
+            for line in parseMarkdown(e.text) {
+                guard case let .text(_, bullet, runs) = line else { continue }
+                let t = runs.map(\.text).joined()
+                    .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+                if !t.isEmpty { lines.append(bullet ? "• " + t : t) }
+            }
+            if !lines.isEmpty { parts.append(lines.joined(separator: " · ")) }
+        }
+        let out = parts.joined(separator: "  —  ")
+        return out.count > limit ? String(out.prefix(limit)) + "…" : out
+    }
 
     public static func parseMarkdown(_ md: String) -> [VersoMdLine] {
         let json = md.withCString { takeCString(verso_markdown_parse($0)) } ?? "[]"
@@ -142,6 +175,13 @@ public enum VersoText {
         }
         guard let resData = resJson.data(using: .utf8) else { return [] }
         return try JSONDecoder().decode([VersoSearchHit].self, from: resData)
+    }
+}
+
+public extension VersoEntry {
+    /// True when the writer put something here: words (prompts excluded) or media.
+    var hasAuthoredContent: Bool {
+        !media.isEmpty || !VersoText.plain(text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
