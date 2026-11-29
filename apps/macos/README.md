@@ -43,8 +43,9 @@ Unlock with password `verso-demo`. In `--demo` mode:
 # Run Rust headless core tests + SwiftPM FFI/interop/rich-text/IPC/MCP/demo-isolation tests
 apps/macos/scripts/test.sh
 
-# Render light & dark screenshots of all 10 views offscreen (no screen recording permission required)
-VERSO_SNAPSHOT=apps/macos/build/shots \
+# Render light & dark screenshots offscreen (no window shown, nothing activated; renders from a
+# temporary copy of the demo vault, so a running demo is never touched)
+VERSO_SNAPSHOT=apps/macos/build/shots-round2 \
   ~/Sites/verso/Verso.app/Contents/MacOS/Verso --demo
 ```
 
@@ -53,7 +54,7 @@ VERSO_SNAPSHOT=apps/macos/build/shots \
 | Item | Location |
 |---|---|
 | Encrypted vault | `~/.local/share/verso` (override with `VERSO_DIR`) |
-| Settings | `~/.config/verso` (`font-size`, `veil-chars`, `sync-host`, `backup-dir`; override with `VERSO_CONFIG_DIR`) |
+| Settings | `~/.config/verso` (`font-size`, `veil-chars`, `sync-host`, `backup-dir`, `idle-minutes`, `spell-check`, `autocorrect`, `auto-capitalize`, `capitalize-i`, `prompt-backend`, `prompt-ollama-model`, `walkthrough-seen`; override with `VERSO_CONFIG_DIR`) |
 | Agent Unix socket | `~/Library/Caches/Verso/verso.sock` (`0600`; override with `VERSO_SOCKET`) |
 | Bundled CLI | `Verso.app/Contents/Resources/bin/verso` |
 
@@ -69,6 +70,22 @@ While Verso is running and unlocked:
 - `verso summarize` and `verso ask <question>` default to your configured agent (`claude` by default on macOS, or `--ollama` for a local model), passing entries only over stdin or a `0600` temp file—never on the command line.
 - Private sections (`⇧⌘H` / `<!--private-->`) and private entries are always withheld from agents.
 
+## Locking
+
+Verso locks — forgetting every decrypted entry and showing the password screen — when you close the window (`⌘W` or the close button), when the Mac sleeps, its screen locks or the screen saver starts, on fast user switching, 20 seconds after it is hidden or in the background, and after the idle timeout (**Settings → Privacy & locking**: 1, 5, 15, 30 minutes or never; default 5). Reopening from the Dock, the menu bar or a new window always shows the lock screen.
+
+## Every word typed by you
+
+Text pasted, dropped or inserted by a Service from another app is refused; photos and videos paste and drop as before, and text you copy inside Verso pastes back. Spell check, autocorrect and auto-capitalisation (sentences, “I”) are in **Settings → Writing assistance**, all off by default.
+
+## Prompt me
+
+`⇧⌘J` (or the **prompt me** button beside the date, or the calendar panel) asks an agent for one question drawn from your past entries — your last entry, the last 2 weeks, 1 month ago, 1 year ago, or a custom range. Choose the backend in **Settings → Agents & private sections**: `claude`, `codex` or `gemini` CLIs already signed in on this Mac, or a local Ollama model. Private entries and sections are never sent; journal text goes only on standard input. The question is stored as a `<!--prompt-->` line, shown in quiet monospace as “a question for you”, and never counted as your writing.
+
+## Welcome walkthrough
+
+Shown once after you create a journal; reopen it any time from **Help → Welcome to Verso…**.
+
 ## Touch ID
 
 Touch ID unlock is **opt-in** in **Settings (`⌘,`)** once unlocked with your password.
@@ -81,7 +98,8 @@ Press `⌘/` or `F1` in the app for the full in-app cheatsheet.
 
 | Shortcut | Action |
 |---|---|
-| `⌘↩` | Finish entry, start next |
+| `⌘↩` | Finish entry, start next (stamped with the time at once) |
+| `⌘Z` / `⇧⌘Z` | Undo / redo (also un-finishes a `⌘↩` just made) |
 | `⌘B` / `⌘I` | Bold / italic |
 | `⇧⌘X` | Strikethrough |
 | `⌘E` | Inline code |
@@ -90,13 +108,14 @@ Press `⌘/` or `F1` in the app for the full in-app cheatsheet.
 | `⇧⌘L` | Bullet list |
 | `⇧⌘D` | Divider |
 | `⇧⌘H` | Keep section private from agents |
+| `⇧⌘J` | Prompt me: a question from past entries |
 | `⇧⌘P` | Privacy mode (ticker veil) |
 | `⌥⌘[` / `⌥⌘]` | Fewer / more characters shown in privacy mode |
 | `⌘O` | Attach photos or videos (or paste, or drag-and-drop, or Continuity Camera) |
 | `⇧⌘⌫` | Remove last attachment |
 | `⌘[` / `⌘]` | Previous / next written day |
 | `⌘T` | Today |
-| `⇧⌘M` | Calendar, streaks, and totals (or hover date and click `≡`) |
+| `⇧⌘M` | Calendar, totals, streak and search (or click `≡` beside the date) |
 | `⌘F` | Search (text and date fragments like `2026-11`) |
 | `⇧⌘E` | Export to plain markdown + media |
 | `⌘=` / `⌘−` / `⌥⌘0` | Larger / smaller / reset text size |
@@ -105,3 +124,4 @@ Press `⌘/` or `F1` in the app for the full in-app cheatsheet.
 | `⇧⌘K` | Change password |
 | `⌘,` | Settings |
 | `⌘/` or `F1` | Keyboard shortcuts |
+| Help → Welcome to Verso… | Walkthrough |

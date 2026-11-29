@@ -1,5 +1,52 @@
 # Verso for macOS — Status Report
 
+## Round 2 (Omar's tested-app fixes + addenda), branch `macos-native`
+
+> **Relaunch needed.** `build-app.sh --install` replaced `apps/macos/build/Verso.app` and `~/Sites/verso/Verso.app` on disk. The Verso process that was already running keeps the old binary until it is quit and reopened: `open ~/Sites/verso/Verso.app --args --demo` (password `verso-demo`).
+
+### Commits
+- `99438bf` feat(core): `<!--prompt-->` agent-question line, atomic-line deletion, preview separators
+- `e7d2203` feat(macos): typed-text marker, paste policy, writing assistance, Prompt me engine
+- `d3444d8` feat(macos): editor deletes dividers/prompts whole with undo, refuses outside text, opt-in writing assistance
+- `5de0a0a` fix(macos): lock on window close, background grace and idle; Settings, walkthrough, Prompt me, panel redesign
+- `f445c73` fix(macos): snapshots render from a throwaway vault copy; round-2 scenes and polish
+- *(this docs commit)*
+
+### Items
+| # | Item | State |
+|---|---|---|
+| P0 | Lock on ⌘W / close, 20 s background grace, sleep, screen lock/saver, fast user switch, idle (1/5/15/30/off, default 5); reopen shows only the lock screen | done |
+| 1 | Click anywhere / appear / wrong-password shake / window key focuses the password field (first empty field on create/change) | done |
+| 2A | ⇧⌘D dividers, private marks and prompt blocks delete whole (Backspace, Forward Delete, selection) with ⌘Z / ⇧⌘Z | done |
+| 2B | ⌘Z right after ⌘↩, or Backspace at the start of the new draft, un-finishes the entry | done |
+| 3 | Entry started by ⌘↩ shows its time immediately; mid-entry dividers add no timestamp | done |
+| 4 | Spell check, autocorrect, capitalise sentences, capitalise “I” — all off, plain files in the config dir | done (capitalisation is Verso's own; see DECISIONS §9) |
+| 5 | Sectioned Settings window with explanations; first-run walkthrough (10 cards) + Help → Welcome to Verso… | done |
+| 6 | ≡ always visible, brightens on hover | done |
+| 7 | Boxed lock / create / change-password / wrong-password design | done |
+| 8+10 | Panel search bar, labelled ticker under the grid, stat cards, footer shortcuts button; heading/body run-on fixed (` · ` separators) | done |
+| A | Human-only text: paste/drag/Services refuse outside text; Verso-copied text and images accepted | done |
+| B | Prompt me (⇧⌘J, button beside the date, panel footer): 5 sources, claude/codex/gemini/Ollama, private withheld, marked block, not counted | done |
+
+### How ⌘W-then-reopen was verified (headless)
+`AppBehaviourTests.windowCloseLocks` unlocks a throwaway vault, hosts `RootView` in a real off-screen `NSWindow` (never ordered on screen), registers it through the app delegate's `watchMainWindow` (the same path the app uses), and calls `performClose(nil)` — what ⌘W and the close button send. It asserts `isUnlocked == false`, entries and draft are empty, `lastLockReason == .windowClosed`, then builds a second window the same way and checks the view tree contains an `NSSecureTextField` and no `VersoNSTextView` (lock screen only). `staleUnlockedStateLocksOnAppear`, `hideGrace` and `idleTimeout` cover the other paths with an injected clock. The running app was not touched.
+
+### Tests
+- Rust: `cargo test --no-default-features` — 6 passed (new: prompt lines withheld from `plain`/`public_text`; prompt round-trip).
+- Swift: `apps/macos/scripts/test.sh` — 31 passed (19 VersoCore incl. 11 new; 12 new VersoAppTests).
+
+### Screenshots
+`apps/macos/build/shots-round2/{light,dark}/` — 30 each: `unlock`, `unlock-wrong`, `create`, `today`, `today-hover`, `today-prompt`, `today-divider`, `media`, `formatting`, `calendar`, `calendar-search`, `calendar-ticker`, `prompt-picker`, `prompt-picker-custom`, `walkthrough-1`, `walkthrough-privacy`, `walkthrough-prompt`, `search`, `privacy`, `shortcuts`, `settings-{writing,assistance,privacy,agents,touchID,sync,backup,cli}`, `settings-agents-more`, `settings-privacy-more`. Rendered off-screen (`.prohibited` activation policy, `cacheDisplay`) from a temporary copy of the demo vault.
+
+### Known gaps
+- Linux GTK shows a `<!--prompt-->` line as literal text (no data loss); GTK is not built here (no gtk4), only `--no-default-features`.
+- Text copied in Verso before a relaunch won't paste back after it (per-launch marker key; fails closed).
+- The ticker marquee animates only in the live app; snapshots show its static first frame.
+- Prompt me against a live model was not exercised (tests and snapshots use a stub, as required).
+
+---
+
+
 Branch: `macos-native` (based on `ea0b916`, v0.7.1).
 
 ## Commits
