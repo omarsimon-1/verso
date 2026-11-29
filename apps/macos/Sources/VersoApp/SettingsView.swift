@@ -116,7 +116,9 @@ struct SettingsView: View {
                                 state.updateSyncHost(syncHostInput)
                             }
                             .onChange(of: syncHostInput) { _, val in
-                                state.updateSyncHost(val)
+                                if val != state.syncHost {
+                                    state.updateSyncHost(val)
+                                }
                             }
 
                         smallButton(state.isSyncing ? "Syncing…" : "Sync Now", palette: p) {

@@ -108,9 +108,9 @@ struct CalendarOverlayView: View {
             .foregroundStyle(p.muted)
             .padding(.top, 10)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .frame(width: max(420, px * 31))
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .frame(width: max(440, state.columnWidth))
         .fixedSize(horizontal: false, vertical: true)
         .background(
             RoundedRectangle(cornerRadius: 5)
@@ -121,7 +121,7 @@ struct CalendarOverlayView: View {
                 )
                 .shadow(color: Color.black.opacity(p.isDark ? 0.45 : 0.12), radius: 16, y: 6)
         )
-        .padding(.top, 32)
+        .padding(.top, 64)
     }
 
     @ViewBuilder
@@ -328,9 +328,9 @@ struct SearchOverlayView: View {
                     .padding(.vertical, 4)
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .frame(width: 460)
+        .frame(width: max(460, state.columnWidth))
         .background(
             RoundedRectangle(cornerRadius: 5)
                 .fill(p.panel)
@@ -340,7 +340,7 @@ struct SearchOverlayView: View {
                 )
                 .shadow(color: Color.black.opacity(p.isDark ? 0.45 : 0.12), radius: 16, y: 6)
         )
-        .padding(.top, 32)
+        .padding(.top, 64)
     }
 }
 

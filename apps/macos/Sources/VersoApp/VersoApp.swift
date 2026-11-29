@@ -38,7 +38,10 @@ final class VersoAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func configureMainWindowAppearance() {
-        guard let win = NSApp.windows.first(where: { $0.title == "Verso" }) else { return }
+        guard let win = NSApp.windows.first(where: { $0.canBecomeMain }) else { return }
+        if state?.isDemo == true {
+            win.title = "Verso — Demo"
+        }
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.styleMask.insert(.fullSizeContentView)
@@ -123,7 +126,7 @@ final class VersoAppDelegate: NSObject, NSApplicationDelegate {
         guard state.isUnlocked else { return false }
 
         // Do not intercept keys when Settings window is key
-        if let keyWin = NSApp.keyWindow, keyWin.title != "Verso" {
+        if let keyWin = NSApp.keyWindow, !keyWin.title.hasPrefix("Verso") {
             return false
         }
 
@@ -271,7 +274,7 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.10), value: state.activeOverlay)
         .preferredColorScheme(state.isDark ? .dark : .light)
         .onChange(of: state.isDark) { _, _ in
-            if let win = NSApp.windows.first(where: { $0.title == "Verso" }) {
+            if let win = NSApp.windows.first(where: { $0.title.hasPrefix("Verso") }) {
                 win.backgroundColor = state.palette.nsBg
             }
         }
@@ -285,9 +288,9 @@ struct VersoMacApp: App {
 
     init() {
         VersoFontRegistry.registerBundledFonts()
-        // Offscreen self-screenshot mode (`VERSO_SNAPSHOT=<outdir>`): renders all views and exits 0.
+        // Offscreen self-screenshot mode (`VERSO_SNAPSHOT=<outdir>`): renders all views and exits 0
+        // before touching any normal AppState or config directory.
         if let shotDir = ProcessInfo.processInfo.environment["VERSO_SNAPSHOT"], !shotDir.isEmpty {
-            _state = State(initialValue: AppState(startIPC: false))
             VersoSnapshotRunner.runAndExit(outputDir: URL(fileURLWithPath: shotDir, isDirectory: true))
         }
         _state = State(initialValue: AppState())

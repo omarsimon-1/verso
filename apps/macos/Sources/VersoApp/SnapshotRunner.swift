@@ -7,25 +7,44 @@ import VersoCore
 @MainActor
 enum VersoSnapshotRunner {
     static func runAndExit(outputDir: URL) -> Never {
-        // Initialize AppKit headless without stealing focus from the user
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         VersoFontRegistry.registerBundledFonts()
 
         let password = ProcessInfo.processInfo.environment["VERSO_SNAPSHOT_PASSWORD"] ?? "verso-demo"
+        // Always isolate snapshot config & socket in a throwaway temp dir so neither real nor demo-config is touched.
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("verso-snapshot-iso-\(UUID().uuidString)", isDirectory: true)
+        let tempConfig = tempRoot.appendingPathComponent("config", isDirectory: true)
+        let tempSocket = tempRoot.appendingPathComponent("verso-snap.sock")
+        try? FileManager.default.createDirectory(at: tempConfig, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let baseEnv = VersoLaunchEnvironment.resolve()
         let vaultDir: URL = {
             if let envDir = ProcessInfo.processInfo.environment["VERSO_DIR"], !envDir.isEmpty {
                 return URL(fileURLWithPath: envDir, isDirectory: true)
+            }
+            if baseEnv.isDemo {
+                return baseEnv.vaultDir
             }
             return URL(fileURLWithPath: NSHomeDirectory())
                 .appendingPathComponent("Sites/verso/demo-vault", isDirectory: true)
         }()
 
+        let snapEnv = VersoLaunchEnvironment(
+            isDemo: true,
+            vaultDir: vaultDir,
+            configDir: tempConfig,
+            socketPath: tempSocket
+        )
+        snapEnv.applyToProcessEnvironment()
+
         do {
             for isDark in [false, true] {
                 let sub = outputDir.appendingPathComponent(isDark ? "dark" : "light", isDirectory: true)
                 try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
-                try renderAllScenes(vaultDir: vaultDir, password: password, isDark: isDark, to: sub)
+                try renderAllScenes(launchEnv: snapEnv, password: password, isDark: isDark, to: sub)
             }
             print("VERSO_SNAPSHOT saved to \(outputDir.path)")
             exit(0)
@@ -35,8 +54,13 @@ enum VersoSnapshotRunner {
         }
     }
 
-    private static func renderAllScenes(vaultDir: URL, password: String, isDark: Bool, to outDir: URL) throws {
-        let state = AppState(vaultDir: vaultDir, startIPC: false)
+    private static func renderAllScenes(
+        launchEnv: VersoLaunchEnvironment,
+        password: String,
+        isDark: Bool,
+        to outDir: URL
+    ) throws {
+        let state = AppState(launchEnv: launchEnv, startIPC: false)
         state.followsSystemAppearance = false
         state.isDark = isDark
         state.fontSize = 14
@@ -45,21 +69,59 @@ enum VersoSnapshotRunner {
         state.backupDir = ""
         state.backupStatus = ""
 
-        let windowSize = NSSize(width: 960, height: 780)
+        let windowSize = NSSize(width: 1100, height: 860)
 
-        // 1. Unlock screen
+        // 1a. First-launch create-journal screen (two password fields + no-recovery copy)
+        state.pwMode = .create
+        state.lockMessage = "new password, twice · it cannot be recovered"
+        try snapshot(
+            view: RootView(state: state),
+            size: windowSize,
+            isDark: isDark,
+            to: outDir.appendingPathComponent("create.png")
+        )
+
+        // 1b. Unlock screen
         state.pwMode = .unlock
         state.lockMessage = ""
-        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark, to: outDir.appendingPathComponent("unlock.png"))
+        try snapshot(
+            view: RootView(state: state),
+            size: windowSize,
+            isDark: isDark,
+            to: outDir.appendingPathComponent("unlock.png")
+        )
 
         // Open vault for unlocked scenes
-        let vault = try VersoVault.open(at: vaultDir, password: password)
+        let vault = try VersoVault.open(at: launchEnv.vaultDir, password: password)
         let entries = try vault.loadEntries()
         state.completeUnlock(vault: vault, entries: entries, password: password)
         state.isDark = isDark
         let today = VersoDayKey.today()
 
-        // Find a day with media (prefer today or most recent day with both image & video)
+        // 2. Today page while writing: top of today (date header + On this day + finished entries + live draft with visible caret mid-sentence)
+        state.goTo(today)
+        state.showStaticCaretForSnapshot = true
+        let writingDraft = "The ferry is booked for **Friday at nine**. Sam is bringing the thermos and we are planning to catch the early"
+        state.draftEntry = VersoEntry(
+            id: "draft-preview",
+            created: VersoEntry.formatLocalRFC3339(Date()),
+            text: writingDraft,
+            media: [],
+            private: false
+        )
+        state.draftPlainTail = "The ferry is booked for Friday at nine. Sam is bringing the thermos and we are planning to catch the early"
+        state.editorReloadToken = UUID()
+        try snapshot(
+            view: RootView(state: state),
+            size: windowSize,
+            isDark: isDark,
+            to: outDir.appendingPathComponent("today.png"),
+            wait: 0.35,
+            scrollOffsetY: 0
+        )
+        state.showStaticCaretForSnapshot = false
+
+        // 3. Day with photo + video (yesterday: date header + On this day + full photo + video button, zero bottom clipping)
         let mediaDay: VersoDayKey = {
             let grouped = Dictionary(grouping: entries, by: \.dayKey)
             if let d = grouped.keys.sorted(by: >).first(where: { k in
@@ -68,35 +130,20 @@ enum VersoSnapshotRunner {
             }) {
                 return d
             }
-            return today
+            return today.adding(days: -1)
         }()
-
-        // Find a day with rich formatting (or craft draft text on today)
-        // 2. Day with photo + video (from top of page so date header + On this day + photo + video all appear)
         state.goTo(mediaDay)
         state.activeOverlay = .none
-        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark, to: outDir.appendingPathComponent("media.png"), wait: 0.45, scrollOffsetY: 0)
-
-        // 3. Today page while writing (with divider + private section)
-        state.goTo(today)
-        let writingDraft = """
-        The ferry is booked. **Friday at nine**. Sam is coming too.
-        ***
-        <!--private-->
-        Numbers for the quarter look better than I feared.
-        """
-        state.draftEntry = VersoEntry(
-            id: "draft-preview",
-            created: VersoEntry.formatLocalRFC3339(Date()),
-            text: writingDraft,
-            media: [],
-            private: false
+        try snapshot(
+            view: RootView(state: state),
+            size: windowSize,
+            isDark: isDark,
+            to: outDir.appendingPathComponent("media.png"),
+            wait: 0.45,
+            scrollOffsetY: 0
         )
-        state.draftPlainTail = "The ferry is booked. Friday at nine. Sam is coming too. Numbers for the quarter look better than I feared."
-        state.editorReloadToken = UUID()
-        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark, to: outDir.appendingPathComponent("today.png"), wait: 0.40, scrollOffsetY: 360)
 
-        // 4. Rich text formatting showcase (dedicated clean day)
+        // 4. Rich text formatting showcase (all formatting features + divider + private section)
         let fmtDay = today.adding(days: -2)
         let savedEntries = state.entries
         let fmtEntry = VersoEntry(
@@ -118,10 +165,17 @@ enum VersoSnapshotRunner {
         )
         state.entries = savedEntries.filter { $0.dayKey != fmtDay } + [fmtEntry]
         state.goTo(fmtDay)
-        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark, to: outDir.appendingPathComponent("formatting.png"), wait: 0.30)
+        try snapshot(
+            view: RootView(state: state),
+            size: windowSize,
+            isDark: isDark,
+            to: outDir.appendingPathComponent("formatting.png"),
+            wait: 0.30,
+            scrollOffsetY: 0
+        )
         state.entries = savedEntries
 
-        // 5. Calendar + totals + streaks overlay
+        // 5. Calendar + totals + streaks overlay (anchored cleanly below date header)
         state.goTo(today)
         state.draftEntry = VersoEntry(
             id: "draft-preview",
@@ -132,31 +186,64 @@ enum VersoSnapshotRunner {
         )
         state.editorReloadToken = UUID()
         state.toggleCalendar()
-        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark, to: outDir.appendingPathComponent("calendar.png"), wait: 0.30)
+        try snapshot(
+            view: RootView(state: state),
+            size: windowSize,
+            isDark: isDark,
+            to: outDir.appendingPathComponent("calendar.png"),
+            wait: 0.30,
+            scrollOffsetY: 0
+        )
 
         // 6. Search results overlay
         state.openSearch()
         state.updateSearch(query: "harbour")
-        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark, to: outDir.appendingPathComponent("search.png"), wait: 0.30)
+        try snapshot(
+            view: RootView(state: state),
+            size: windowSize,
+            isDark: isDark,
+            to: outDir.appendingPathComponent("search.png"),
+            wait: 0.30,
+            scrollOffsetY: 0
+        )
 
         // 7. Privacy mode (ticker veil showing last 12 chars)
         state.closeOverlays()
         state.draftPlainTail = "Numbers for the quarter look better than I feared."
         state.veilChars = 12
-        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark, to: outDir.appendingPathComponent("privacy.png"), wait: 0.20)
+        try snapshot(
+            view: RootView(state: state),
+            size: windowSize,
+            isDark: isDark,
+            to: outDir.appendingPathComponent("privacy.png"),
+            wait: 0.20
+        )
         state.veilChars = nil
 
         // 8. Shortcuts help overlay
         state.toggleShortcuts()
-        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark, to: outDir.appendingPathComponent("shortcuts.png"), wait: 0.25)
+        try snapshot(
+            view: RootView(state: state),
+            size: windowSize,
+            isDark: isDark,
+            to: outDir.appendingPathComponent("shortcuts.png"),
+            wait: 0.25,
+            scrollOffsetY: 0
+        )
         state.closeOverlays()
 
-        // 9. Settings window (populated with realistic sync/backup preview values)
+        // 9. Settings window (staged in-memory only; nothing persisted to demo-config or real config)
         state.syncHost = "omarchy-desktop.tailnet"
         state.syncStatus = "Synced with omarchy-desktop.tailnet, 0 new file(s) received"
         state.backupDir = "~/Backups/Verso"
-        state.backupStatus = "Backed up 24 file(s)"
-        try snapshot(view: SettingsView(state: state), size: NSSize(width: 520, height: 670), isDark: isDark, to: outDir.appendingPathComponent("settings.png"), wait: 0.25)
+        state.backupStatus = "Backed up 54 file(s)"
+        try snapshot(
+            view: SettingsView(state: state),
+            size: NSSize(width: 520, height: 670),
+            isDark: isDark,
+            to: outDir.appendingPathComponent("settings.png"),
+            wait: 0.25
+        )
 
         vault.close()
     }
@@ -194,7 +281,6 @@ enum VersoSnapshotRunner {
         window.layoutIfNeeded()
         hosting.layoutSubtreeIfNeeded()
 
-        // Let SwiftUI tasks (image decoding, TextKit 2 height measurement) settle cleanly
         RunLoop.main.run(until: Date().addingTimeInterval(wait))
         hosting.layoutSubtreeIfNeeded()
         if let y = scrollOffsetY, let sv = findScrollView(in: hosting) {

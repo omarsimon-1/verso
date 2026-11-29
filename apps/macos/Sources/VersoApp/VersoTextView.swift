@@ -325,10 +325,10 @@ final class VersoNSTextView: NSTextView {
             return false
         }
         if let rect = caretRect {
-            let lineH = max(styleConfig.fontSize * 1.25, rect.height)
+            let lineH = styleConfig.fontSize * 1.22
             let bar = NSRect(
                 x: rect.minX + textContainerOrigin.x + 0.5,
-                y: rect.minY + textContainerOrigin.y + max(0, (rect.height - lineH) / 2),
+                y: rect.maxY + textContainerOrigin.y - lineH - 2.0,
                 width: 1.5,
                 height: lineH
             )
