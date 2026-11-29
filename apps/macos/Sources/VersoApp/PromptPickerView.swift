@@ -102,7 +102,7 @@ struct PromptPickerView: View {
                         .foregroundStyle(p.fg)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
-                        .overlay(Capsule().stroke(p.rule, lineWidth: 1))
+                        .overlay(Capsule().strokeBorder(p.rule, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 Button {

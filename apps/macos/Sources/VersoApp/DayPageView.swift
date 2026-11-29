@@ -70,7 +70,7 @@ struct DayPageView: View {
 
     @ViewBuilder
     private func dateHeader(p: VersoPalette, px: CGFloat) -> some View {
-        let lit = isHoveringDate || forceHeaderHover
+        let lit = isHoveringDate || forceHeaderHover || state.forceHeaderHoverForSnapshot
         HStack(spacing: 0) {
             HStack(spacing: 0) {
                 Text(state.currentDay.headerTitle)
@@ -126,7 +126,7 @@ struct DayPageView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
             .background(Capsule().fill(isHoveringPrompt ? p.rowSelected : Color.clear))
-            .overlay(Capsule().stroke(isHoveringPrompt ? p.fg.opacity(0.4) : p.rule, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(isHoveringPrompt ? p.fg.opacity(0.4) : p.rule, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .onHover { isHoveringPrompt = $0 }

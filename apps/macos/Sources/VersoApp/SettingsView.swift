@@ -40,7 +40,7 @@ struct SettingsView: View {
     @State private var syncHostInput: String = ""
     @State private var ollamaModelInput: String = ""
 
-    static let size = NSSize(width: 780, height: 600)
+    static let size = NSSize(width: 820, height: 620)
 
     var body: some View {
         let p = state.palette
@@ -116,7 +116,7 @@ struct SettingsView: View {
         .padding(.top, 34)
         .padding(.bottom, 16)
         .padding(.horizontal, 10)
-        .frame(width: 236)
+        .frame(width: 262)
         .background(p.panel)
     }
 
@@ -270,7 +270,7 @@ struct SettingsView: View {
                             .foregroundStyle(installed == nil && b != .ollama ? p.fg : p.muted)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
-                            .overlay(Capsule().stroke(p.rule, lineWidth: 1))
+                            .overlay(Capsule().strokeBorder(p.rule, lineWidth: 1))
                     }
                     Text(b.detail)
                         .font(VersoTypography.monoFont(size: 10.5))

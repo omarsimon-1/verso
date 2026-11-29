@@ -303,7 +303,7 @@ struct LockView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(Capsule().fill(p.panel))
-                        .overlay(Capsule().stroke(p.rule, lineWidth: 1))
+                        .overlay(Capsule().strokeBorder(p.rule, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .padding(.top, 18)

@@ -49,6 +49,8 @@ public final class AppState {
     public var isUnlocking: Bool = false
     /// Only used by offscreen snapshot mode to force-render a visible draft caret.
     public var showStaticCaretForSnapshot: Bool = false
+    /// Only used by offscreen snapshot mode to render the hover-brightened date header.
+    public var forceHeaderHoverForSnapshot: Bool = false
 
     // Day & draft state
     public var currentDay: VersoDayKey = .today()

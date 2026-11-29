@@ -157,7 +157,7 @@ struct WalkthroughView: View {
                                 .foregroundStyle(p.fg)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 7)
-                                .overlay(Capsule().stroke(p.rule, lineWidth: 1))
+                                .overlay(Capsule().strokeBorder(p.rule, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                     }

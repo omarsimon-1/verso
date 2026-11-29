@@ -21,7 +21,7 @@ enum VersoSnapshotRunner {
         defer { try? FileManager.default.removeItem(at: tempRoot) }
 
         let baseEnv = VersoLaunchEnvironment.resolve()
-        let vaultDir: URL = {
+        let sourceVault: URL = {
             if let envDir = ProcessInfo.processInfo.environment["VERSO_DIR"], !envDir.isEmpty {
                 return URL(fileURLWithPath: envDir, isDirectory: true)
             }
@@ -31,6 +31,16 @@ enum VersoSnapshotRunner {
             return URL(fileURLWithPath: NSHomeDirectory())
                 .appendingPathComponent("Sites/verso/demo-vault", isDirectory: true)
         }()
+
+        // Work on a throwaway copy: rendering saves drafts, and the source vault may be open
+        // in a running Verso. The source is only ever read.
+        let vaultDir = tempRoot.appendingPathComponent("vault", isDirectory: true)
+        do {
+            try FileManager.default.copyItem(at: sourceVault, to: vaultDir)
+        } catch {
+            fputs("VERSO_SNAPSHOT: could not copy \(sourceVault.path): \(error)\n", stderr)
+            exit(1)
+        }
 
         let snapEnv = VersoLaunchEnvironment(
             isDemo: true,
@@ -47,9 +57,11 @@ enum VersoSnapshotRunner {
                 try renderAllScenes(launchEnv: snapEnv, password: password, isDark: isDark, to: sub)
             }
             print("VERSO_SNAPSHOT saved to \(outputDir.path)")
+            try? FileManager.default.removeItem(at: tempRoot)
             exit(0)
         } catch {
             fputs("VERSO_SNAPSHOT failed: \(error)\n", stderr)
+            try? FileManager.default.removeItem(at: tempRoot)
             exit(1)
         }
     }
@@ -91,6 +103,16 @@ enum VersoSnapshotRunner {
             to: outDir.appendingPathComponent("unlock.png")
         )
 
+        // 1c. Wrong password state
+        state.lockMessage = "Wrong password"
+        try snapshot(
+            view: RootView(state: state),
+            size: windowSize,
+            isDark: isDark,
+            to: outDir.appendingPathComponent("unlock-wrong.png")
+        )
+        state.lockMessage = ""
+
         // Open vault for unlocked scenes
         let vault = try VersoVault.open(at: launchEnv.vaultDir, password: password)
         let entries = try vault.loadEntries()
@@ -119,6 +141,35 @@ enum VersoSnapshotRunner {
             wait: 0.35,
             scrollOffsetY: 0
         )
+        // 2b. Hover-brightened ≡ beside the date
+        state.forceHeaderHoverForSnapshot = true
+        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
+                     to: outDir.appendingPathComponent("today-hover.png"), wait: 0.3, scrollOffsetY: 0)
+        state.forceHeaderHoverForSnapshot = false
+
+        // 2c. Today with an inserted (fixture) Prompt me question, answered underneath
+        state.draftEntry = VersoEntry(
+            id: "draft-preview",
+            created: VersoEntry.formatLocalRFC3339(Date()),
+            text: "<!--prompt--> A year ago you wrote that the harbour move felt like giving something up. How do you feel about that now?\nHonestly? Lighter. The mornings by the water are the part I'd",
+            media: [],
+            private: false
+        )
+        state.editorReloadToken = UUID()
+        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
+                     to: outDir.appendingPathComponent("today-prompt.png"), wait: 0.35, scrollOffsetY: 0)
+
+        // 2d. A mid-entry ⇧⌘D divider inside the live draft
+        state.draftEntry = VersoEntry(
+            id: "draft-preview",
+            created: VersoEntry.formatLocalRFC3339(Date()),
+            text: "Call with the landlord went fine; the lease is sorted.\n***\nAfternoon: back to the chapter, slowly, and then the",
+            media: [],
+            private: false
+        )
+        state.editorReloadToken = UUID()
+        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
+                     to: outDir.appendingPathComponent("today-divider.png"), wait: 0.35, scrollOffsetY: 0)
         state.showStaticCaretForSnapshot = false
 
         // 3. Day with photo + video (yesterday: date header + On this day + full photo + video button, zero bottom clipping)
@@ -195,6 +246,49 @@ enum VersoSnapshotRunner {
             scrollOffsetY: 0
         )
 
+        // 5b. Calendar panel search: a query with results
+        state.updatePanelSearch(query: "harbour")
+        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
+                     to: outDir.appendingPathComponent("calendar-search.png"), wait: 0.30, scrollOffsetY: 0)
+        state.updatePanelSearch(query: "")
+
+        // 5c. Ticker for an earlier, long day (marquee when it overflows)
+        if let longDay = state.entries.map(\.dayKey).filter({ $0 < today }).max(by: { a, b in
+            VersoText.previewLine(state.entries.filter { $0.dayKey == a }).count < VersoText.previewLine(state.entries.filter { $0.dayKey == b }).count
+        }) {
+            state.calendarSelected = longDay
+            state.calendarMonth = longDay.firstOfMonth
+            try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
+                         to: outDir.appendingPathComponent("calendar-ticker.png"), wait: 0.30, scrollOffsetY: 0)
+        }
+        state.closeOverlays()
+
+        // 5d. Prompt me source picker (fixture backend: no model is called)
+        state.promptRunnerOverride = SnapshotPromptRunner()
+        state.promptSource = .yearAgo
+        state.togglePromptPicker()
+        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
+                     to: outDir.appendingPathComponent("prompt-picker.png"), wait: 0.30, scrollOffsetY: 0)
+        state.promptSource = .custom(from: today.adding(days: -30), to: today.adding(days: -7))
+        state.promptCustomFrom = today.adding(days: -30)
+        state.promptCustomTo = today.adding(days: -7)
+        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
+                     to: outDir.appendingPathComponent("prompt-picker-custom.png"), wait: 0.30, scrollOffsetY: 0)
+        state.closeOverlays()
+        state.promptSource = .lastEntry
+
+        // 5e. First-run walkthrough: first card and the privacy-mode card
+        state.openWalkthrough()
+        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
+                     to: outDir.appendingPathComponent("walkthrough-1.png"), wait: 0.25)
+        state.walkthroughStep = WalkthroughView.cards.firstIndex(where: { $0.title == "Privacy mode" }) ?? 5
+        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
+                     to: outDir.appendingPathComponent("walkthrough-privacy.png"), wait: 0.25)
+        state.walkthroughStep = WalkthroughView.cards.firstIndex(where: { $0.title == "Prompt me" }) ?? 7
+        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
+                     to: outDir.appendingPathComponent("walkthrough-prompt.png"), wait: 0.25)
+        state.closeOverlays()
+
         // 6. Search results overlay
         state.openSearch()
         state.updateSearch(query: "harbour")
@@ -237,13 +331,25 @@ enum VersoSnapshotRunner {
         state.syncStatus = "Synced with omarchy-desktop.tailnet, 0 new file(s) received"
         state.backupDir = "~/Backups/Verso"
         state.backupStatus = "Backed up 54 file(s)"
-        try snapshot(
-            view: SettingsView(state: state),
-            size: NSSize(width: 520, height: 670),
-            isDark: isDark,
-            to: outDir.appendingPathComponent("settings.png"),
-            wait: 0.25
-        )
+        for section in SettingsSection.allCases {
+            try snapshot(
+                view: SettingsView(state: state, section: section),
+                size: SettingsView.size,
+                isDark: isDark,
+                to: outDir.appendingPathComponent("settings-\(section.rawValue).png"),
+                wait: 0.25
+            )
+        }
+        for (section, y) in [(SettingsSection.agents, CGFloat(560)), (.privacy, CGFloat(400))] {
+            try snapshot(
+                view: SettingsView(state: state, section: section),
+                size: SettingsView.size,
+                isDark: isDark,
+                to: outDir.appendingPathComponent("settings-\(section.rawValue)-more.png"),
+                wait: 0.25,
+                scrollOffsetY: y
+            )
+        }
 
         vault.close()
     }
@@ -315,5 +421,12 @@ enum VersoSnapshotRunner {
         }
         try png.write(to: url)
         window.orderOut(nil)
+    }
+}
+
+/// Fixture backend for snapshots: never calls a model.
+private struct SnapshotPromptRunner: VersoPromptRunner {
+    func run(prompt: String) async throws -> String {
+        "A year ago you wrote that the harbour move felt like giving something up. How do you feel about that now?"
     }
 }

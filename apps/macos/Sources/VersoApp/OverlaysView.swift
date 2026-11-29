@@ -181,14 +181,14 @@ struct CalendarOverlayView: View {
     @ViewBuilder
     private func tickerRow(p: VersoPalette, px: CGFloat) -> some View {
         let preview = state.calendarPreview
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             Text(preview.label)
                 .font(VersoTypography.monoFont(size: 10, weight: .medium))
                 .foregroundStyle(p.muted)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2.5)
                 .background(Capsule().fill(p.bg))
-                .overlay(Capsule().stroke(p.rule, lineWidth: 1))
+                .overlay(Capsule().strokeBorder(p.rule, lineWidth: 1))
                 .fixedSize()
             if preview.text.isEmpty {
                 Text("nothing written")
