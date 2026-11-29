@@ -103,6 +103,22 @@ enum VersoSnapshotRunner {
             to: outDir.appendingPathComponent("unlock.png")
         )
 
+        // 1b'. Unlock with typed bullets (in-field hint dims) and the lock opening
+        state.snapshotPrefillPassword = "verso-demo"
+        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
+                     to: outDir.appendingPathComponent("unlock-typed.png"))
+        state.isRevealingUnlock = true
+        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
+                     to: outDir.appendingPathComponent("unlock-opening.png"), wait: 0.6)
+        state.isRevealingUnlock = false
+        state.snapshotPrefillPassword = ""
+
+        // 1b''. Change password (current password step)
+        state.pwMode = .changeOld
+        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
+                     to: outDir.appendingPathComponent("change-password.png"))
+        state.pwMode = .unlock
+
         // 1c. Wrong password state
         state.lockMessage = "Wrong password"
         try snapshot(
@@ -147,7 +163,7 @@ enum VersoSnapshotRunner {
                      to: outDir.appendingPathComponent("today-hover.png"), wait: 0.3, scrollOffsetY: 0)
         state.forceHeaderHoverForSnapshot = false
 
-        // 2c. Today with an inserted (fixture) Prompt me question, answered underneath
+        // 2c. Today with an inserted (fixture) Reflect question, answered underneath
         state.draftEntry = VersoEntry(
             id: "draft-preview",
             created: VersoEntry.formatLocalRFC3339(Date()),
@@ -263,17 +279,17 @@ enum VersoSnapshotRunner {
         }
         state.closeOverlays()
 
-        // 5d. Prompt me source picker (fixture backend: no model is called)
+        // 5d. Reflect source picker (fixture backend: no model is called)
         state.promptRunnerOverride = SnapshotPromptRunner()
         state.promptSource = .yearAgo
         state.togglePromptPicker()
         try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
-                     to: outDir.appendingPathComponent("prompt-picker.png"), wait: 0.30, scrollOffsetY: 0)
+                     to: outDir.appendingPathComponent("reflect-picker.png"), wait: 0.30, scrollOffsetY: 0)
         state.promptSource = .custom(from: today.adding(days: -30), to: today.adding(days: -7))
         state.promptCustomFrom = today.adding(days: -30)
         state.promptCustomTo = today.adding(days: -7)
         try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
-                     to: outDir.appendingPathComponent("prompt-picker-custom.png"), wait: 0.30, scrollOffsetY: 0)
+                     to: outDir.appendingPathComponent("reflect-picker-custom.png"), wait: 0.30, scrollOffsetY: 0)
         state.closeOverlays()
         state.promptSource = .lastEntry
 
@@ -284,9 +300,9 @@ enum VersoSnapshotRunner {
         state.walkthroughStep = WalkthroughView.cards.firstIndex(where: { $0.title == "Privacy mode" }) ?? 5
         try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
                      to: outDir.appendingPathComponent("walkthrough-privacy.png"), wait: 0.25)
-        state.walkthroughStep = WalkthroughView.cards.firstIndex(where: { $0.title == "Prompt me" }) ?? 7
+        state.walkthroughStep = WalkthroughView.cards.firstIndex(where: { $0.title == "Reflect" }) ?? 7
         try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark,
-                     to: outDir.appendingPathComponent("walkthrough-prompt.png"), wait: 0.25)
+                     to: outDir.appendingPathComponent("walkthrough-reflect.png"), wait: 0.25)
         state.closeOverlays()
 
         // 6. Search results overlay

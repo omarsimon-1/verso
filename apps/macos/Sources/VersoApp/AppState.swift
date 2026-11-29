@@ -49,6 +49,12 @@ public final class AppState {
     public var isUnlocking: Bool = false
     /// Only used by offscreen snapshot mode to force-render a visible draft caret.
     public var showStaticCaretForSnapshot: Bool = false
+    /// Only used by offscreen snapshot mode to show typed bullets in the password field.
+    public var snapshotPrefillPassword: String = ""
+    /// A correct password was entered: the lock icon is opening; the journal appears next.
+    public internal(set) var isRevealingUnlock: Bool = false
+    /// How long the lock → lock.open moment lasts before the journal is shown.
+    public var unlockRevealDelay: Duration = .milliseconds(420)
     /// Only used by offscreen snapshot mode to render the hover-brightened date header.
     public var forceHeaderHoverForSnapshot: Bool = false
 
@@ -89,7 +95,7 @@ public final class AppState {
     public var writingAssistance = VersoWritingAssistance()
     public var walkthroughStep: Int = 0
 
-    // Prompt me
+    // Reflect
     public var promptBackend: VersoPromptBackend = .claude
     public var promptOllamaModel: String = ""
     public var promptSource: VersoPromptSource = .lastEntry
@@ -305,16 +311,38 @@ public final class AppState {
                 self.isUnlocking = false
                 switch res {
                 case .success(let (v, es)):
-                    self.completeUnlock(vault: v, entries: es, password: password)
-                    if create && !self.walkthroughSeen {
-                        self.openWalkthrough()
-                    }
+                    self.revealThenUnlock(vault: v, entries: es, password: password, created: create)
                 case .failure(let err):
                     self.lockMessage = err.localizedDescription
                 }
             }
         }
     }
+
+    /// Opens the lock icon, then shows the journal. Locking meanwhile (sleep, window close)
+    /// discards the opened vault, so nothing decrypted outlives the lock screen.
+    public func revealThenUnlock(vault: VersoVault, entries: [VersoEntry], password: String?, created: Bool) {
+        isRevealingUnlock = true
+        let generation = UUID()
+        revealGeneration = generation
+        let delay = unlockRevealDelay
+        Task { [weak self] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard let self else { vault.close(); return }
+            self.isRevealingUnlock = false
+            guard self.revealGeneration == generation else {
+                vault.close()
+                return
+            }
+            self.revealGeneration = nil
+            self.completeUnlock(vault: vault, entries: entries, password: password)
+            if created && !self.walkthroughSeen {
+                self.openWalkthrough()
+            }
+        }
+    }
+
+    private var revealGeneration: UUID?
 
     public func completeUnlock(vault: VersoVault, entries: [VersoEntry], password: String? = nil) {
         self.vault = vault
@@ -415,6 +443,9 @@ public final class AppState {
 
     public func lock(reason: LockReason = .user) {
         inactiveSince = nil
+        // A reveal in progress is abandoned: its vault is closed instead of shown.
+        revealGeneration = nil
+        isRevealingUnlock = false
         guard isUnlocked else { return }
         lastLockReason = reason
         saveDraftNow()
@@ -838,7 +869,7 @@ public final class AppState {
         closeOverlays()
     }
 
-    // MARK: - Prompt me
+    // MARK: - Reflect
 
     public func setPromptBackend(_ b: VersoPromptBackend) {
         promptBackend = b

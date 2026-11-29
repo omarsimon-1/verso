@@ -162,6 +162,30 @@ struct AppBehaviourTests {
         #expect(state.lastLockReason == .idle)
     }
 
+    @Test("A correct password opens the lock first, then the journal; locking mid-reveal keeps it locked")
+    func unlockReveal() async throws {
+        let box = try Sandbox()
+        let vault = try VersoVault.create(at: box.vaultDir, password: "test-password")
+        let state = AppState(launchEnv: box.env, startIPC: false)
+        state.unlockRevealDelay = .milliseconds(60)
+
+        state.revealThenUnlock(vault: vault, entries: [], password: "test-password", created: false)
+        #expect(state.isRevealingUnlock)
+        #expect(!state.isUnlocked)
+        #expect(RootView.showsLockScreen(state))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!state.isRevealingUnlock)
+        #expect(state.isUnlocked)
+
+        state.lock()
+        let again = try VersoVault.open(at: box.vaultDir, password: "test-password")
+        state.revealThenUnlock(vault: again, entries: [], password: "test-password", created: false)
+        state.lock(reason: .sleep)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!state.isUnlocked)
+        #expect(!state.isRevealingUnlock)
+    }
+
     // MARK: 2A — dividers and prompts delete whole, with undo
 
     @Test("A mid-entry divider deletes as one unit by Backspace or selection, and ⌘Z / ⇧⌘Z undo and redo it")
@@ -383,9 +407,9 @@ struct AppBehaviourTests {
         win.close()
     }
 
-    // MARK: B — Prompt me
+    // MARK: B — Reflect
 
-    @Test("Prompt me sends only public, prompt-free text and inserts a marked question that is not counted")
+    @Test("Reflect sends only public, prompt-free text and inserts a marked question that is not counted")
     func promptMe() async throws {
         let box = try Sandbox()
         let state = try box.unlockedState(entries: [
@@ -409,7 +433,7 @@ struct AppBehaviourTests {
         let statsAfter = VersoJournalStats.compute(entries: state.entries, month: VersoDayKey.today().firstOfMonth)
         #expect(statsAfter == statsBefore)
 
-        // A later Prompt me never sends that question back as if it were the writer's words.
+        // A later Reflect never sends that question back as if it were the writer's words.
         state.newEntry()
         await state.runPrompt()
         #expect(stub.box.prompts.count == 2)

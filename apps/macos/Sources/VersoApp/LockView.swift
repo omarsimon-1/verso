@@ -191,19 +191,12 @@ struct LockView: View {
         state.pwMode == .changeOld || state.pwMode == .changeNew
     }
 
-    private var title: String {
+    /// Guidance under the wordmark; the unlock screen needs none.
+    private var subtitle: String? {
         switch state.pwMode {
-        case .unlock: return "verso"
-        case .create: return "a new journal"
-        case .changeOld, .changeNew: return "change password"
-        }
-    }
-
-    private var subtitle: String {
-        switch state.pwMode {
-        case .unlock: return "Your journal is locked."
-        case .create: return "Choose a password. Keep it somewhere safe —\nit cannot be recovered, by anyone."
-        case .changeOld: return "First, the password you use now."
+        case .unlock: return nil
+        case .create: return "A new journal. Choose a password and keep it safe —\nit cannot be recovered, by anyone."
+        case .changeOld: return "Change password. First, the one you use now."
         case .changeNew: return "Now the new one, twice. It cannot be recovered."
         }
     }
@@ -240,24 +233,32 @@ struct LockView: View {
                 .onTapGesture { focus.focusFirstEmpty() }
 
             VStack(spacing: 0) {
-                Image(systemName: state.pwMode == .create ? "book.closed" : "lock")
-                    .font(.system(size: 17, weight: .light))
-                    .foregroundStyle(p.muted)
-                    .padding(.bottom, 14)
+                // Wordmark with the lock inline to its right; it opens on a correct password.
+                HStack(alignment: .center, spacing: 12) {
+                    Text("verso")
+                        .font(VersoTypography.monoFont(size: 24, weight: .semibold))
+                        .tracking(4)
+                        .foregroundStyle(p.fg)
+                    Image(systemName: state.isRevealingUnlock ? "lock.open" : "lock")
+                        .font(.system(size: 17, weight: .regular))
+                        .foregroundStyle(state.isRevealingUnlock ? p.fg : p.muted)
+                        .contentTransition(.symbolEffect(.replace.downUp))
+                        .frame(width: 22, alignment: .leading)
+                        .offset(y: 1)
+                        .accessibilityLabel(state.isRevealingUnlock ? "unlocked" : "locked")
+                }
+                .animation(.spring(response: 0.32, dampingFraction: 0.7), value: state.isRevealingUnlock)
+                .padding(.bottom, subtitle == nil ? 28 : 10)
 
-                Text(title)
-                    .font(VersoTypography.monoFont(size: state.pwMode == .unlock ? 24 : 20, weight: .semibold))
-                    .tracking(state.pwMode == .unlock ? 4 : 1)
-                    .foregroundStyle(p.fg)
-
-                Text(subtitle)
-                    .font(VersoTypography.proseFont(size: 15, italic: true))
-                    .foregroundStyle(p.muted)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
-                    .padding(.bottom, 26)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(VersoTypography.proseFont(size: 15, italic: true))
+                        .foregroundStyle(p.muted)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 26)
+                }
 
                 VStack(alignment: .leading, spacing: 14) {
                     field(index: 0, label: primaryLabel, text: $primary, p: p, px: px, onSubmit: handlePrimarySubmit)
@@ -267,6 +268,8 @@ struct LockView: View {
                 }
                 .frame(width: 320)
                 .modifier(ShakeEffect(animatableData: shakes))
+                .opacity(state.isRevealingUnlock ? 0.45 : 1)
+                .animation(.easeOut(duration: 0.2), value: state.isRevealingUnlock)
 
                 Text(message.isEmpty ? " " : message)
                     .font(VersoTypography.monoFont(size: 11))
@@ -276,18 +279,15 @@ struct LockView: View {
                     .padding(.top, 12)
                     .opacity(message.isEmpty ? 0 : 1)
 
-                HStack(spacing: 10) {
-                    keyHint(state.isUnlocking ? "opening…" : (needsConfirm && focused == 0 ? "next" : primaryAction), key: "↩", p: p)
-                    if isChanging {
-                        Button {
-                            state.cancelPasswordChange()
-                        } label: {
-                            keyHint("cancel", key: "esc", p: p)
-                        }
-                        .buttonStyle(.plain)
+                if isChanging {
+                    Button("cancel  ·  esc") {
+                        state.cancelPasswordChange()
                     }
+                    .buttonStyle(.plain)
+                    .font(VersoTypography.monoFont(size: 11))
+                    .foregroundStyle(p.muted)
+                    .padding(.top, 6)
                 }
-                .padding(.top, 10)
 
                 if state.canOfferTouchIDUnlock {
                     Button {
@@ -324,6 +324,7 @@ struct LockView: View {
             }
         }
         .onAppear {
+            if !state.snapshotPrefillPassword.isEmpty { primary = state.snapshotPrefillPassword }
             focus.active = 0
             DispatchQueue.main.async { focus.focusFirstEmpty() }
         }
@@ -346,12 +347,15 @@ struct LockView: View {
         }
     }
 
-    private var primaryAction: String {
-        switch state.pwMode {
-        case .unlock: return "unlock"
-        case .create: return "create journal"
-        case .changeOld: return "continue"
-        case .changeNew: return "change password"
+    /// The faded ⏎ hint inside each field: what Return does there.
+    private func returnHint(for index: Int) -> String {
+        if state.isUnlocking || state.isRevealingUnlock { return "opening…" }
+        switch (state.pwMode, index) {
+        case (.unlock, _): return "unlock"
+        case (.create, 0), (.changeNew, 0): return "next"
+        case (.create, _): return "create"
+        case (.changeOld, _): return "continue"
+        case (.changeNew, _): return "change"
         }
     }
 
@@ -365,6 +369,7 @@ struct LockView: View {
                     .tracking(1.2)
                     .foregroundStyle(p.muted)
             }
+            HStack(spacing: 10) {
             BoxedSecureField(
                 text: text,
                 placeholder: label,
@@ -379,6 +384,19 @@ struct LockView: View {
                 onCancel: isChanging ? { state.cancelPasswordChange() } : nil
             )
             .frame(height: max(13, px) + 6)
+                // Faded trailing hint: clear on an empty field, dimmer once typing starts.
+                HStack(spacing: 5) {
+                    Text("⏎")
+                        .font(.system(size: 11, weight: .medium))
+                    Text(returnHint(for: index))
+                        .font(VersoTypography.monoFont(size: 11))
+                }
+                .foregroundStyle(p.muted)
+                .opacity(text.wrappedValue.isEmpty ? 0.75 : 0.35)
+                .fixedSize()
+                .allowsHitTesting(false)
+                .animation(.easeOut(duration: 0.15), value: text.wrappedValue.isEmpty)
+            }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
             .background(
@@ -403,20 +421,6 @@ struct LockView: View {
     /// Off-screen snapshots cannot make a field first responder; show the first one focused.
     private var snapshotFocus: Bool {
         ProcessInfo.processInfo.environment["VERSO_SNAPSHOT"] != nil
-    }
-
-    private func keyHint(_ label: String, key: String, p: VersoPalette) -> some View {
-        HStack(spacing: 6) {
-            Text(key)
-                .font(VersoTypography.monoFont(size: 10, weight: .medium))
-                .foregroundStyle(p.muted)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1.5)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(p.rule, lineWidth: 1))
-            Text(label)
-                .font(VersoTypography.monoFont(size: 11))
-                .foregroundStyle(p.muted)
-        }
     }
 
     private func handlePrimarySubmit() {
