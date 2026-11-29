@@ -394,4 +394,57 @@ struct VersoCoreTests {
         sel = VersoRichText.togglePrivateSection(in: storage, selection: sel, style: style)
         #expect(VersoRichText.markdown(from: storage).hasSuffix("plain again\n***\nafter more"))
     }
+
+    @Test("Demo mode isolates vault, config dir, socket path, and Keychain account from real journal")
+    func demoEnvironmentIsolation() throws {
+        let fakeHome = "/tmp/verso-fake-home-\(UUID().uuidString)"
+        let normal = VersoLaunchEnvironment.resolve(
+            arguments: ["Verso"],
+            environment: [:],
+            homeDir: fakeHome
+        )
+        let demo = VersoLaunchEnvironment.resolve(
+            arguments: ["Verso", "--demo"],
+            environment: [:],
+            homeDir: fakeHome
+        )
+
+        #expect(!normal.isDemo)
+        #expect(demo.isDemo)
+
+        #expect(normal.vaultDir.path == "\(fakeHome)/.local/share/verso")
+        #expect(demo.vaultDir.path == "\(fakeHome)/Sites/verso/demo-vault")
+        #expect(normal.vaultDir != demo.vaultDir)
+
+        #expect(normal.configDir.path == "\(fakeHome)/.config/verso")
+        #expect(demo.configDir.path == "\(fakeHome)/Sites/verso/demo-config")
+        #expect(normal.configDir != demo.configDir)
+
+        #expect(normal.socketPath.lastPathComponent == "verso.sock")
+        #expect(demo.socketPath.lastPathComponent == "verso-demo.sock")
+        #expect(normal.socketPath != demo.socketPath)
+
+        #expect(normal.keychainAccount(vaultID: "abc123") == "abc123")
+        #expect(demo.keychainAccount(vaultID: "abc123") == "demo-abc123")
+        #expect(normal.keychainAccount(vaultID: "abc123") != demo.keychainAccount(vaultID: "abc123"))
+
+        // End-to-end Rust FFI config isolation check using temp dirs
+        let realCfg = try makeTempDir("real-cfg")
+        let demoCfg = try makeTempDir("demo-cfg")
+        defer {
+            try? FileManager.default.removeItem(at: realCfg)
+            try? FileManager.default.removeItem(at: demoCfg)
+        }
+        let prevCfg = ProcessInfo.processInfo.environment["VERSO_CONFIG_DIR"]
+        defer {
+            if let prevCfg { setenv("VERSO_CONFIG_DIR", prevCfg, 1) } else { unsetenv("VERSO_CONFIG_DIR") }
+        }
+
+        setenv("VERSO_CONFIG_DIR", demoCfg.path, 1)
+        VersoConfig.set("font-size", value: "18")
+        #expect(VersoConfig.get("font-size") == "18")
+        #expect(VersoConfig.get("sync-host") == nil)
+        #expect(VersoConfig.get("backup-dir") == nil)
+        #expect(!FileManager.default.fileExists(atPath: realCfg.appendingPathComponent("font-size").path))
+    }
 }

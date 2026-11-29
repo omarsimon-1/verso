@@ -21,6 +21,7 @@ final class VersoNSTextView: NSTextView {
     var onHeightChanged: ((CGFloat) -> Void)?
     var onRequestTypewriterScroll: ((Bool) -> Void)?
     var onActivity: (() -> Void)?
+    var drawStaticCaret: Bool = false
 
     private var suppressNotifications = false
     private var lastReportedHeight: CGFloat = 0
@@ -310,6 +311,32 @@ final class VersoNSTextView: NSTextView {
         }
     }
 
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard drawStaticCaret, isEditable else { return }
+        let sel = selectedRange()
+        guard let tlm = textLayoutManager, let tcs = textContentStorage else { return }
+        let endLoc = tcs.location(tcs.documentRange.location, offsetBy: min(sel.location, string.utf16.count))
+            ?? tcs.documentRange.endLocation
+        tlm.ensureLayout(for: tlm.documentRange)
+        var caretRect: CGRect?
+        tlm.enumerateTextSegments(in: NSTextRange(location: endLoc), type: .selection, options: []) { _, rect, _, _ in
+            caretRect = rect
+            return false
+        }
+        if let rect = caretRect {
+            let lineH = max(styleConfig.fontSize * 1.25, rect.height)
+            let bar = NSRect(
+                x: rect.minX + textContainerOrigin.x + 0.5,
+                y: rect.minY + textContainerOrigin.y + max(0, (rect.height - lineH) / 2),
+                width: 1.5,
+                height: lineH
+            )
+            insertionPointColor.setFill()
+            bar.fill()
+        }
+    }
+
     func recomputeHeight() {
         guard let tc = textContainer else { return }
         let width = max(120, bounds.width > 0 ? bounds.width : tc.containerSize.width)
@@ -372,6 +399,7 @@ struct VersoTextEditorView: NSViewRepresentable {
     var columnWidth: CGFloat
     var reloadToken: UUID
     var focusToken: UUID
+    var drawStaticCaret: Bool = false
     var onRegisterActionHandler: ((((EditorAction) -> Void)?) -> Void)?
     var onMarkdownChanged: ((String, String) -> Void)?
     var onAttachFiles: (([URL]) -> Void)?
@@ -385,6 +413,7 @@ struct VersoTextEditorView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> VersoNSTextView {
         let tv = VersoNSTextView(editable: editable)
+        tv.drawStaticCaret = drawStaticCaret
         context.coordinator.textView = tv
         let config = styleConfig()
         tv.applyStyleConfig(config, palette: palette)
@@ -432,6 +461,10 @@ struct VersoTextEditorView: NSViewRepresentable {
 
     func updateNSView(_ nsView: VersoNSTextView, context: Context) {
         context.coordinator.parent = self
+        if nsView.drawStaticCaret != drawStaticCaret {
+            nsView.drawStaticCaret = drawStaticCaret
+            nsView.needsDisplay = true
+        }
         if editable {
             onRegisterActionHandler? { [weak nsView] action in
                 nsView?.performEditorAction(action)

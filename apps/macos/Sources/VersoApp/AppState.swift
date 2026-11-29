@@ -20,6 +20,10 @@ public enum OverlayPanel: Equatable {
 @MainActor
 @Observable
 public final class AppState {
+    // Launch isolation (normal vs --demo)
+    public let launchEnv: VersoLaunchEnvironment
+    public var isDemo: Bool { launchEnv.isDemo }
+
     // Vault & entries
     public var vaultDir: URL
     public private(set) var vault: VersoVault?
@@ -27,11 +31,17 @@ public final class AppState {
     public var isUnlocked: Bool { vault != nil }
     public var vaultExists: Bool { VersoVault.exists(at: vaultDir) }
     public var currentVaultID: String? { VersoVault.vaultID(at: vaultDir) }
+    public var currentKeychainAccount: String? {
+        guard let vid = currentVaultID else { return nil }
+        return launchEnv.keychainAccount(vaultID: vid)
+    }
 
     // Lock & password change flow
     public var pwMode: PasswordScreenMode = .unlock
     public var lockMessage: String = ""
     public var isUnlocking: Bool = false
+    /// Only used by offscreen snapshot mode to force-render a visible draft caret.
+    public var showStaticCaretForSnapshot: Bool = false
 
     // Day & draft state
     public var currentDay: VersoDayKey = .today()
@@ -89,18 +99,13 @@ public final class AppState {
         editorActionHandler?(action)
     }
 
-    public init(vaultDir: URL? = nil, startIPC: Bool = true) {
-        if let vaultDir {
-            self.vaultDir = vaultDir
-        } else if CommandLine.arguments.contains("--demo") {
-            let demo = URL(fileURLWithPath: NSHomeDirectory())
-                .appendingPathComponent("Sites/verso/demo-vault", isDirectory: true)
-            self.vaultDir = demo
-        } else {
-            self.vaultDir = VersoPaths.defaultVaultDir()
-        }
+    public init(launchEnv: VersoLaunchEnvironment? = nil, vaultDir: URL? = nil, startIPC: Bool = true) {
+        let resolved = launchEnv ?? VersoLaunchEnvironment.resolve()
+        self.launchEnv = resolved
+        resolved.applyToProcessEnvironment()
+        self.vaultDir = vaultDir ?? resolved.vaultDir
 
-        // Load persisted preferences from ~/.config/verso
+        // Load persisted preferences from active config dir (~/.config/verso or demo-config)
         if let f = VersoConfig.get("font-size").flatMap(Int.init) {
             self.fontSize = min(30, max(10, f))
         }
@@ -114,7 +119,8 @@ public final class AppState {
             self.idleMinutes = max(0, m)
         }
         if let vid = VersoVault.vaultID(at: self.vaultDir) {
-            self.touchIDEnabled = VersoConfig.get("touch-id") == "1" && TouchIDStore.hasStoredPassword(vaultID: vid)
+            let acct = resolved.keychainAccount(vaultID: vid)
+            self.touchIDEnabled = VersoConfig.get("touch-id") == "1" && TouchIDStore.hasStoredPassword(account: acct)
         }
 
         self.isDark = Self.detectSystemDark()
@@ -165,7 +171,7 @@ public final class AppState {
         pwMode == .unlock
             && touchIDEnabled
             && TouchIDStore.isBiometryAvailable
-            && (currentVaultID.map { TouchIDStore.hasStoredPassword(vaultID: $0) } ?? false)
+            && (currentKeychainAccount.map { TouchIDStore.hasStoredPassword(account: $0) } ?? false)
     }
 
     public func submitPassword(primary: String, confirm: String) {
@@ -212,7 +218,7 @@ public final class AppState {
                 return
             }
             isUnlocking = true
-            let vid = currentVaultID
+            let account = currentKeychainAccount
             Task.detached(priority: .userInitiated) {
                 let res = Result { try v.changePassword(to: primary) }
                 await MainActor.run { [weak self] in
@@ -221,7 +227,7 @@ public final class AppState {
                     switch res {
                     case .success:
                         // Security rule: clear Touch ID Keychain item whenever password changes.
-                        if let vid { TouchIDStore.deletePassword(vaultID: vid) }
+                        if let account { TouchIDStore.deletePassword(account: account) }
                         self.touchIDEnabled = false
                         VersoConfig.set("touch-id", value: nil)
                         self.lastUnlockPassword = primary
@@ -272,8 +278,8 @@ public final class AppState {
         self.activeOverlay = .none
         self.lastActivity = Date()
         cleanTempMedia()
-        if let vid = currentVaultID {
-            self.touchIDEnabled = VersoConfig.get("touch-id") == "1" && TouchIDStore.hasStoredPassword(vaultID: vid)
+        if let account = currentKeychainAccount {
+            self.touchIDEnabled = VersoConfig.get("touch-id") == "1" && TouchIDStore.hasStoredPassword(account: account)
         }
         pushIPCState()
         editorReloadToken = UUID()
@@ -282,11 +288,11 @@ public final class AppState {
     }
 
     public func unlockWithTouchID() {
-        guard canOfferTouchIDUnlock, let vid = currentVaultID else { return }
+        guard canOfferTouchIDUnlock, let account = currentKeychainAccount else { return }
         isUnlocking = true
         lockMessage = ""
         Task { [weak self] in
-            let pw = await TouchIDStore.authenticateAndLoadPassword(vaultID: vid)
+            let pw = await TouchIDStore.authenticateAndLoadPassword(account: account)
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isUnlocking = false
@@ -301,12 +307,12 @@ public final class AppState {
     }
 
     public func setTouchIDEnabled(_ enabled: Bool) {
-        guard let vid = currentVaultID else {
+        guard let account = currentKeychainAccount else {
             touchIDEnabled = false
             return
         }
         if !enabled {
-            TouchIDStore.deletePassword(vaultID: vid)
+            TouchIDStore.deletePassword(account: account)
             VersoConfig.set("touch-id", value: nil)
             touchIDEnabled = false
             setStatus("Touch ID disabled")
@@ -322,7 +328,7 @@ public final class AppState {
             setStatus("Unlock with your password once before enabling Touch ID")
             return
         }
-        if TouchIDStore.savePassword(pw, vaultID: vid) {
+        if TouchIDStore.savePassword(pw, account: account) {
             VersoConfig.set("touch-id", value: "1")
             touchIDEnabled = true
             setStatus("Touch ID enabled for this journal")
@@ -802,6 +808,7 @@ public final class AppState {
         let host = syncHost.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !bPath.isEmpty || !host.isEmpty else { return }
         let dir = vaultDir
+        let cfgDir = launchEnv.configDir
         // Prefer bundled `verso _after-lock` so it finishes even if the app quits.
         if let cli = bundledCLIURL() {
             let proc = Process()
@@ -809,6 +816,7 @@ public final class AppState {
             proc.arguments = ["_after-lock"]
             var env = ProcessInfo.processInfo.environment
             env["VERSO_DIR"] = dir.path
+            env["VERSO_CONFIG_DIR"] = cfgDir.path
             proc.environment = env
             try? proc.run()
             return

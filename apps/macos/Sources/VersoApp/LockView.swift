@@ -108,6 +108,13 @@ struct LockView: View {
             p.bg.ignoresSafeArea()
 
             VStack(spacing: 12) {
+                if state.isDemo {
+                    Text("demo journal")
+                        .font(VersoTypography.monoFont(size: max(10, px - 3)))
+                        .foregroundStyle(p.muted.opacity(0.7))
+                        .padding(.bottom, 4)
+                }
+
                 VStack(spacing: 10) {
                     VStack(spacing: 4) {
                         MinimalSecureField(

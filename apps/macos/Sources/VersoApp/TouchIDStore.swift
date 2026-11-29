@@ -28,12 +28,12 @@ public enum TouchIDStore {
         }
     }
 
-    public static func hasStoredPassword(vaultID: String) -> Bool {
-        guard !vaultID.isEmpty else { return false }
+    public static func hasStoredPassword(account: String) -> Bool {
+        guard !account.isEmpty else { return false }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: vaultID,
+            kSecAttrAccount as String: account,
             kSecReturnAttributes as String: false,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
@@ -41,35 +41,35 @@ public enum TouchIDStore {
     }
 
     @discardableResult
-    public static func savePassword(_ password: String, vaultID: String) -> Bool {
-        guard !vaultID.isEmpty, let data = password.data(using: .utf8) else { return false }
-        deletePassword(vaultID: vaultID)
+    public static func savePassword(_ password: String, account: String) -> Bool {
+        guard !account.isEmpty, let data = password.data(using: .utf8) else { return false }
+        deletePassword(account: account)
         let attrs: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: vaultID,
-            kSecAttrLabel as String: "Verso Journal (\(vaultID.prefix(6)))",
+            kSecAttrAccount as String: account,
+            kSecAttrLabel as String: "Verso Journal (\(account.prefix(10)))",
             kSecValueData as String: data,
         ]
         return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
     }
 
-    public static func deletePassword(vaultID: String) {
-        guard !vaultID.isEmpty else { return }
+    public static func deletePassword(account: String) {
+        guard !account.isEmpty else { return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: vaultID,
+            kSecAttrAccount as String: account,
         ]
         SecItemDelete(query as CFDictionary)
     }
 
-    public static func readPassword(vaultID: String) -> String? {
-        guard !vaultID.isEmpty else { return nil }
+    public static func readPassword(account: String) -> String? {
+        guard !account.isEmpty else { return nil }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: vaultID,
+            kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
@@ -79,8 +79,8 @@ public enum TouchIDStore {
         return String(data: data, encoding: .utf8)
     }
 
-    public static func authenticateAndLoadPassword(vaultID: String) async -> String? {
-        guard isBiometryAvailable, hasStoredPassword(vaultID: vaultID) else { return nil }
+    public static func authenticateAndLoadPassword(account: String) async -> String? {
+        guard isBiometryAvailable, hasStoredPassword(account: account) else { return nil }
         let ctx = LAContext()
         ctx.localizedCancelTitle = "Use Password"
         do {
@@ -89,7 +89,7 @@ public enum TouchIDStore {
                 localizedReason: "Unlock your Verso journal"
             )
             guard ok else { return nil }
-            return readPassword(vaultID: vaultID)
+            return readPassword(account: account)
         } catch {
             return nil
         }

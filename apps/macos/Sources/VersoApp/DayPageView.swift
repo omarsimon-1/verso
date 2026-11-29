@@ -77,6 +77,12 @@ struct DayPageView: View {
                 .padding(.horizontal, 10)
                 .opacity(isHoveringDate ? 1.0 : 0.0)
                 .animation(.easeInOut(duration: 0.12), value: isHoveringDate)
+            Spacer(minLength: 8)
+            if state.isDemo {
+                Text("demo journal")
+                    .font(VersoTypography.monoFont(size: max(10, px - 3)))
+                    .foregroundStyle(p.muted.opacity(0.65))
+            }
         }
         .padding(.top, 36)
         .padding(.bottom, 20)
@@ -203,6 +209,7 @@ struct DraftEntryView: View {
                 columnWidth: state.columnWidth,
                 reloadToken: state.editorReloadToken,
                 focusToken: state.focusDraftToken,
+                drawStaticCaret: state.showStaticCaretForSnapshot,
                 onRegisterActionHandler: { handler in
                     state.editorActionHandler = handler
                 },
