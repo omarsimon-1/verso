@@ -20,30 +20,32 @@ apps/macos/scripts/build-app.sh --install
 
 ## Run & Demo Vault
 
-A throwaway demo vault (6 weeks of entries, rich formatting, private section, coastal photos, playable MP4 videos, streaks, and an "On this day" entry from 2025) can be generated and opened without touching your real journal:
+A throwaway demo vault (~7.5 weeks of lived-in entries with realistic gaps, 11 varied photos including monochrome HEIC, 2 playable H.264 MP4 videos, multiple entries per day, two private sections, and three "On this day" hits from 2025) can be generated and opened completely isolated from your real journal, settings, socket, and Keychain items:
 
 ```bash
-# Regenerate the demo vault (password: verso-demo)
+# Regenerate the demo vault (password: verso-demo) and reset ~/Sites/verso/demo-config
 apps/macos/scripts/seed-demo.sh
 
-# Open Verso against the demo vault (either via VERSO_DIR or --demo)
-VERSO_DIR=~/Sites/verso/demo-vault open ~/Sites/verso/Verso.app
-# or:
+# Open Verso against the demo vault (use --args --demo; LaunchServices does not forward shell env vars via `open`)
 open ~/Sites/verso/Verso.app --args --demo
 ```
 
-Unlock with password `verso-demo`.
+Unlock with password `verso-demo`. In `--demo` mode:
+- Vault: `~/Sites/verso/demo-vault`
+- Config: `~/Sites/verso/demo-config` (starts empty — no sync host, no backup folder)
+- Agent socket: `~/Library/Caches/Verso/verso-demo.sock`
+- Touch ID Keychain account: `demo-<vault-id>` (never touches your real journal's Keychain entry)
+- A quiet `demo journal` marker appears on the lock screen and in the date header row.
 
 ## Tests & Offscreen Screenshots
 
 ```bash
-# Run Rust headless core tests + SwiftPM FFI/interop/rich-text/IPC/MCP tests
+# Run Rust headless core tests + SwiftPM FFI/interop/rich-text/IPC/MCP/demo-isolation tests
 apps/macos/scripts/test.sh
 
-# Render light & dark screenshots of all 9 views offscreen (no screen recording permission required)
-VERSO_DIR=~/Sites/verso/demo-vault \
+# Render light & dark screenshots of all 10 views offscreen (no screen recording permission required)
 VERSO_SNAPSHOT=apps/macos/build/shots \
-  apps/macos/build/Verso.app/Contents/MacOS/Verso
+  ~/Sites/verso/Verso.app/Contents/MacOS/Verso --demo
 ```
 
 ## Paths & Sync Compatibility
