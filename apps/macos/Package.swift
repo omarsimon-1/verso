@@ -33,6 +33,11 @@ let package = Package(
             dependencies: ["VersoCore"],
             path: "Sources/VersoApp"
         ),
+        .executableTarget(
+            name: "SeedDemo",
+            dependencies: ["VersoCore"],
+            path: "Sources/SeedDemo"
+        ),
         .testTarget(
             name: "VersoCoreTests",
             dependencies: ["VersoCore"],

@@ -98,7 +98,7 @@ struct DayPageView: View {
                     Button {
                         state.goTo(item.date)
                     } label: {
-                        Text("\(item.date.year) · \(item.snippet)")
+                        Text("\(String(item.date.year)) · \(item.snippet)")
                             .font(VersoTypography.monoFont(size: max(11, px - 2)))
                             .foregroundStyle(p.muted)
                             .lineLimit(1)

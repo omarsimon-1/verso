@@ -395,9 +395,15 @@ public struct VersoJournalStats: Equatable, Sendable {
     }
 
     public static func thousands(_ n: Int) -> String {
-        let f = NumberFormatter()
-        f.numberStyle = .decimal
-        f.locale = Locale(identifier: "en_US_POSIX")
-        return f.string(from: NSNumber(value: n)) ?? "\(n)"
+        let chars = Array(String(n))
+        var out = ""
+        out.reserveCapacity(chars.count + chars.count / 3)
+        for (i, c) in chars.enumerated() {
+            if i > 0 && (chars.count - i) % 3 == 0 {
+                out.append(",")
+            }
+            out.append(c)
+        }
+        return out
     }
 }

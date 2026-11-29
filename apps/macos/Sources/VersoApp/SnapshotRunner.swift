@@ -40,10 +40,10 @@ enum VersoSnapshotRunner {
         state.followsSystemAppearance = false
         state.isDark = isDark
         state.fontSize = 14
-        state.syncHost = "omarchy-desktop.tailnet"
-        state.syncStatus = "Synced with omarchy-desktop.tailnet, 0 new file(s) received"
-        state.backupDir = "~/Backups/Verso"
-        state.backupStatus = "Backed up 24 file(s)"
+        state.syncHost = ""
+        state.syncStatus = ""
+        state.backupDir = ""
+        state.backupStatus = ""
 
         let windowSize = NSSize(width: 960, height: 780)
 
@@ -72,10 +72,10 @@ enum VersoSnapshotRunner {
         }()
 
         // Find a day with rich formatting (or craft draft text on today)
-        // 2. Day with photo + video
+        // 2. Day with photo + video (from top of page so date header + On this day + photo + video all appear)
         state.goTo(mediaDay)
         state.activeOverlay = .none
-        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark, to: outDir.appendingPathComponent("media.png"), wait: 0.45)
+        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark, to: outDir.appendingPathComponent("media.png"), wait: 0.45, scrollOffsetY: 0)
 
         // 3. Today page while writing (with divider + private section)
         state.goTo(today)
@@ -94,7 +94,7 @@ enum VersoSnapshotRunner {
         )
         state.draftPlainTail = "The ferry is booked. Friday at nine. Sam is coming too. Numbers for the quarter look better than I feared."
         state.editorReloadToken = UUID()
-        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark, to: outDir.appendingPathComponent("today.png"), wait: 0.35)
+        try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark, to: outDir.appendingPathComponent("today.png"), wait: 0.40, scrollOffsetY: 360)
 
         // 4. Rich text formatting showcase (dedicated clean day)
         let fmtDay = today.adding(days: -2)
@@ -151,10 +151,22 @@ enum VersoSnapshotRunner {
         try snapshot(view: RootView(state: state), size: windowSize, isDark: isDark, to: outDir.appendingPathComponent("shortcuts.png"), wait: 0.25)
         state.closeOverlays()
 
-        // 9. Settings window
-        try snapshot(view: SettingsView(state: state), size: NSSize(width: 520, height: 610), isDark: isDark, to: outDir.appendingPathComponent("settings.png"), wait: 0.25)
+        // 9. Settings window (populated with realistic sync/backup preview values)
+        state.syncHost = "omarchy-desktop.tailnet"
+        state.syncStatus = "Synced with omarchy-desktop.tailnet, 0 new file(s) received"
+        state.backupDir = "~/Backups/Verso"
+        state.backupStatus = "Backed up 24 file(s)"
+        try snapshot(view: SettingsView(state: state), size: NSSize(width: 520, height: 670), isDark: isDark, to: outDir.appendingPathComponent("settings.png"), wait: 0.25)
 
         vault.close()
+    }
+
+    private static func findScrollView(in view: NSView) -> NSScrollView? {
+        if let sv = view as? NSScrollView { return sv }
+        for sub in view.subviews {
+            if let found = findScrollView(in: sub) { return found }
+        }
+        return nil
     }
 
     private static func snapshot<V: View>(
@@ -162,7 +174,8 @@ enum VersoSnapshotRunner {
         size: NSSize,
         isDark: Bool,
         to url: URL,
-        wait: TimeInterval = 0.2
+        wait: TimeInterval = 0.2,
+        scrollOffsetY: CGFloat? = nil
     ) throws {
         let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
         let hosting = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
@@ -184,6 +197,11 @@ enum VersoSnapshotRunner {
         // Let SwiftUI tasks (image decoding, TextKit 2 height measurement) settle cleanly
         RunLoop.main.run(until: Date().addingTimeInterval(wait))
         hosting.layoutSubtreeIfNeeded()
+        if let y = scrollOffsetY, let sv = findScrollView(in: hosting) {
+            let maxY = max(0, (sv.documentView?.bounds.height ?? 0) - sv.contentView.bounds.height)
+            sv.contentView.scroll(to: NSPoint(x: 0, y: min(y, maxY)))
+            sv.reflectScrolledClipView(sv.contentView)
+        }
         RunLoop.main.run(until: Date().addingTimeInterval(0.08))
 
         let scale: CGFloat = 2.0

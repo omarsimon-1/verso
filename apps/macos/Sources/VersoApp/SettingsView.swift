@@ -9,9 +9,9 @@ struct SettingsView: View {
         let p = state.palette
 
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 14) {
                 sectionHeader("Writing & Privacy", palette: p)
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("Text size")
                             .font(VersoTypography.monoFont(size: 12))
@@ -55,31 +55,39 @@ struct SettingsView: View {
                             .foregroundStyle(p.muted)
                     }
 
-                    Toggle(isOn: Binding(
-                        get: { state.menuBarExtraEnabled },
-                        set: { state.setMenuBarExtraEnabled($0) }
-                    )) {
+                    HStack {
                         Text("Show menu bar icon")
                             .font(VersoTypography.monoFont(size: 12))
                             .foregroundStyle(p.fg)
+                        Spacer()
+                        Toggle("", isOn: Binding(
+                            get: { state.menuBarExtraEnabled },
+                            set: { state.setMenuBarExtraEnabled($0) }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
                     }
-                    .toggleStyle(.switch)
                 }
 
                 hairline(p)
 
                 sectionHeader(TouchIDStore.biometryLabel, palette: p)
-                VStack(alignment: .leading, spacing: 8) {
-                    Toggle(isOn: Binding(
-                        get: { state.touchIDEnabled },
-                        set: { state.setTouchIDEnabled($0) }
-                    )) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
                         Text("Unlock with \(TouchIDStore.biometryLabel)")
                             .font(VersoTypography.monoFont(size: 12))
                             .foregroundStyle(p.fg)
+                        Spacer()
+                        Toggle("", isOn: Binding(
+                            get: { state.touchIDEnabled },
+                            set: { state.setTouchIDEnabled($0) }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .disabled(!state.isUnlocked || !TouchIDStore.isBiometryAvailable)
                     }
-                    .toggleStyle(.switch)
-                    .disabled(!state.isUnlocked || !TouchIDStore.isBiometryAvailable)
 
                     Text(
                         TouchIDStore.isBiometryAvailable
@@ -212,9 +220,9 @@ struct SettingsView: View {
                     .padding(.top, 4)
                 }
             }
-            .padding(24)
+            .padding(20)
         }
-        .frame(width: 520, height: 600)
+        .frame(width: 520, height: 670)
         .background(p.bg)
         .preferredColorScheme(state.isDark ? .dark : .light)
         .onAppear {

@@ -66,41 +66,16 @@ struct CalendarOverlayView: View {
                 ForEach(0..<rows, id: \.self) { row in
                     HStack(spacing: 0) {
                         ForEach(0..<7, id: \.self) { col in
-                            let slot = row * 7 + col
-                            let dayNum = slot - offset + 1
-                            if dayNum >= 1 && dayNum <= dayCount {
-                                let d = VersoDayKey(year: month.year, month: month.month, day: dayNum)
-                                let isWritten = entriesByDay[d] != nil
-                                let isToday = d == today
-                                let isSelected = d == sel
-                                let isFuture = d > today
-
-                                Button {
-                                    if !isFuture {
-                                        state.goTo(d)
-                                    }
-                                } label: {
-                                    Text("\(dayNum)")
-                                        .font(VersoTypography.monoFont(
-                                            size: max(11, px - 1),
-                                            weight: isWritten ? .bold : .regular
-                                        ))
-                                        .underline(isToday)
-                                        .foregroundStyle(isWritten ? p.fg : p.muted)
-                                        .opacity(isWritten ? 1.0 : 0.55)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 5)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 3)
-                                                .fill(isSelected ? p.selection : Color.clear)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(isFuture)
-                            } else {
-                                Color.clear
-                                    .frame(maxWidth: .infinity, minHeight: 24)
-                            }
+                            calendarCell(
+                                dayNum: row * 7 + col - offset + 1,
+                                dayCount: dayCount,
+                                month: month,
+                                today: today,
+                                sel: sel,
+                                entriesByDay: entriesByDay,
+                                palette: p,
+                                px: px
+                            )
                         }
                     }
                 }
@@ -135,7 +110,8 @@ struct CalendarOverlayView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .frame(width: max(360, px * 28))
+        .frame(width: max(420, px * 31))
+        .fixedSize(horizontal: false, vertical: true)
         .background(
             RoundedRectangle(cornerRadius: 5)
                 .fill(p.panel)
@@ -146,6 +122,51 @@ struct CalendarOverlayView: View {
                 .shadow(color: Color.black.opacity(p.isDark ? 0.45 : 0.12), radius: 16, y: 6)
         )
         .padding(.top, 32)
+    }
+
+    @ViewBuilder
+    private func calendarCell(
+        dayNum: Int,
+        dayCount: Int,
+        month: VersoDayKey,
+        today: VersoDayKey,
+        sel: VersoDayKey,
+        entriesByDay: [VersoDayKey: [VersoEntry]],
+        palette p: VersoPalette,
+        px: CGFloat
+    ) -> some View {
+        if dayNum >= 1 && dayNum <= dayCount {
+            let d = VersoDayKey(year: month.year, month: month.month, day: dayNum)
+            let isWritten = entriesByDay[d] != nil
+            let isToday = d == today
+            let isSelected = d == sel
+            let isFuture = d > today
+
+            Button {
+                if !isFuture {
+                    state.goTo(d)
+                }
+            } label: {
+                Text("\(dayNum)")
+                    .font(VersoTypography.monoFont(
+                        size: max(11, px - 1),
+                        weight: isWritten ? .bold : .regular
+                    ))
+                    .underline(isToday)
+                    .foregroundStyle(isWritten ? p.fg : p.muted)
+                    .opacity(isWritten ? 1.0 : 0.55)
+                    .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(isSelected ? p.selection : Color.clear)
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(isFuture)
+        } else {
+            Color.clear
+                .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
+        }
     }
 }
 
@@ -295,7 +316,7 @@ struct SearchOverlayView: View {
                             }
                         }
                     }
-                    .frame(maxHeight: 420)
+                    .frame(height: min(420, CGFloat(state.searchHits.count) * 48 + 4))
                     .onChange(of: state.searchSelectionIndex) { _, newIdx in
                         proxy.scrollTo(newIdx, anchor: .center)
                     }
