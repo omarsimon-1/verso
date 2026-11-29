@@ -1,0 +1,105 @@
+# Verso for macOS
+
+Native SwiftUI + AppKit (TextKit 2) macOS client for Verso with full feature parity and byte-for-byte vault compatibility with the Linux Rust + GTK4 app.
+
+## Requirements
+
+- macOS 15+ (Apple Silicon `arm64`)
+- Swift 6 Command Line Tools (no Xcode required; scripts automatically select the bundled `MacOSX26*.sdk` when present)
+- Rust toolchain (`cargo` / `rustc`)
+
+## Build & Install
+
+```bash
+# Build apps/macos/build/Verso.app (Rust FFI staticlib + headless CLI + Swift app + icon + fonts + ad-hoc sign)
+apps/macos/scripts/build-app.sh
+
+# Build and copy to ~/Sites/verso/Verso.app
+apps/macos/scripts/build-app.sh --install
+```
+
+## Run & Demo Vault
+
+A throwaway demo vault (6 weeks of entries, rich formatting, private section, coastal photos, playable MP4 videos, streaks, and an "On this day" entry from 2025) can be generated and opened without touching your real journal:
+
+```bash
+# Regenerate the demo vault (password: verso-demo)
+apps/macos/scripts/seed-demo.sh
+
+# Open Verso against the demo vault (either via VERSO_DIR or --demo)
+VERSO_DIR=~/Sites/verso/demo-vault open ~/Sites/verso/Verso.app
+# or:
+open ~/Sites/verso/Verso.app --args --demo
+```
+
+Unlock with password `verso-demo`.
+
+## Tests & Offscreen Screenshots
+
+```bash
+# Run Rust headless core tests + SwiftPM FFI/interop/rich-text/IPC/MCP tests
+apps/macos/scripts/test.sh
+
+# Render light & dark screenshots of all 9 views offscreen (no screen recording permission required)
+VERSO_DIR=~/Sites/verso/demo-vault \
+VERSO_SNAPSHOT=apps/macos/build/shots \
+  apps/macos/build/Verso.app/Contents/MacOS/Verso
+```
+
+## Paths & Sync Compatibility
+
+| Item | Location |
+|---|---|
+| Encrypted vault | `~/.local/share/verso` (override with `VERSO_DIR`) |
+| Settings | `~/.config/verso` (`font-size`, `veil-chars`, `sync-host`, `backup-dir`; override with `VERSO_CONFIG_DIR`) |
+| Agent Unix socket | `~/Library/Caches/Verso/verso.sock` (`0600`; override with `VERSO_SOCKET`) |
+| Bundled CLI | `Verso.app/Contents/Resources/bin/verso` |
+
+Keeping the default vault at `~/.local/share/verso` means two-way SSH/tailnet sync (`verso sync <host>` or **Settings → Sync**) works seamlessly between macOS and Linux machines without changing remote paths. Only encrypted files travel (`rsync --update`), nothing is ever deleted, and two separately created journals are never mixed.
+
+## Command-Line Tool & Agents
+
+Open **Verso → Settings… (`⌘,`)** and click **Install Command-Line Tool** to symlink `Verso.app/Contents/Resources/bin/verso` into `~/.local/bin/verso`.
+
+While Verso is running and unlocked:
+- `verso status`, `verso search <words>`, `verso read`, `verso days`, `verso export <folder>` talk to the app over its private `0600` Unix socket.
+- `verso mcp` runs a stdio MCP server exposing `journal_search`, `journal_read`, and `journal_days`.
+- `verso summarize` and `verso ask <question>` default to your configured agent (`claude` by default on macOS, or `--ollama` for a local model), passing entries only over stdin or a `0600` temp file—never on the command line.
+- Private sections (`⇧⌘H` / `<!--private-->`) and private entries are always withheld from agents.
+
+## Touch ID
+
+Touch ID unlock is **opt-in** in **Settings (`⌘,`)** once unlocked with your password.
+
+Because ad-hoc signed builds (`codesign --sign -`) cannot carry Data Protection Keychain entitlements (`errSecMissingEntitlement`), Touch ID is implemented by evaluating `LocalAuthentication` biometrics before reading a login Keychain item scoped to the vault ID (`service: app.verso.mac.touchid`). Changing your vault password (`⇧⌘K`) automatically removes any stored Keychain entry, and any biometric cancellation or error falls back cleanly to password entry.
+
+## Keyboard Shortcuts
+
+Press `⌘/` or `F1` in the app for the full in-app cheatsheet.
+
+| Shortcut | Action |
+|---|---|
+| `⌘↩` | Finish entry, start next |
+| `⌘B` / `⌘I` | Bold / italic |
+| `⇧⌘X` | Strikethrough |
+| `⌘E` | Inline code |
+| `⌘1` / `⌘2` / `⌘0` | Heading / subheading / body |
+| `⌘'` | Quote |
+| `⇧⌘L` | Bullet list |
+| `⇧⌘D` | Divider |
+| `⇧⌘H` | Keep section private from agents |
+| `⇧⌘P` | Privacy mode (ticker veil) |
+| `⌥⌘[` / `⌥⌘]` | Fewer / more characters shown in privacy mode |
+| `⌘O` | Attach photos or videos (or paste, or drag-and-drop, or Continuity Camera) |
+| `⇧⌘⌫` | Remove last attachment |
+| `⌘[` / `⌘]` | Previous / next written day |
+| `⌘T` | Today |
+| `⇧⌘M` | Calendar, streaks, and totals (or hover date and click `≡`) |
+| `⌘F` | Search (text and date fragments like `2026-11`) |
+| `⇧⌘E` | Export to plain markdown + media |
+| `⌘=` / `⌘−` / `⌥⌘0` | Larger / smaller / reset text size |
+| `⌘D` | Toggle light / dark |
+| `⌘L` | Lock now |
+| `⇧⌘K` | Change password |
+| `⌘,` | Settings |
+| `⌘/` or `F1` | Keyboard shortcuts |
