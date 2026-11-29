@@ -82,6 +82,12 @@ public final class AppState {
     private var ipcServer: VersoIpcServer?
     private var lastUnlockPassword: String? // kept only transiently if user opts into Touch ID during session
     public var showSettingsRequested: Bool = false
+    public var editorActionHandler: ((EditorAction) -> Void)?
+
+    public func performEditorAction(_ action: EditorAction) {
+        guard isUnlocked, currentDay == .today() else { return }
+        editorActionHandler?(action)
+    }
 
     public init(vaultDir: URL? = nil, startIPC: Bool = true) {
         if let vaultDir {

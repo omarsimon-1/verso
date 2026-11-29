@@ -32,18 +32,8 @@ struct RootView: View {
                 LockView(state: state)
                     .transition(.opacity)
             } else {
-                VStack(spacing: 16) {
-                    Text(state.currentDay.headerTitle)
-                        .font(VersoTypography.monoFont(size: CGFloat(state.fontSize - 2)))
-                        .foregroundStyle(p.muted)
-                    Text("Unlocked — \(state.entries.count) entries")
-                        .font(VersoTypography.proseFont(size: CGFloat(state.fontSize)))
-                        .foregroundStyle(p.fg)
-                    Button("Lock") { state.lock() }
-                        .buttonStyle(.plain)
-                        .font(VersoTypography.monoFont(size: CGFloat(state.fontSize - 2)))
-                        .foregroundStyle(p.muted)
-                }
+                DayPageView(state: state)
+                    .transition(.opacity)
             }
 
             if let msg = state.statusMessage {

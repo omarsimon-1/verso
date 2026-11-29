@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import VersoCore
@@ -286,5 +287,83 @@ struct VersoCoreTests {
         #expect(stats.totalWords == 9)
         #expect(stats.currentStreak == 2) // Nov 27, 28
         #expect(stats.longestStreak == 3) // Oct 30, 31, Nov 1
+    }
+
+    @Test("RichText NSAttributedString golden round-trips match Linux markup")
+    func richTextGoldenRoundtrips() {
+        let style = VersoStyleConfig.defaultConfig(fontSize: 14, isDark: false)
+        let samples = [
+            "plain text",
+            "some **bold** and *italic* and ~~gone~~ and `code`",
+            "**bold *both* bold**",
+            "# Title\n## Sub\n> quoted *line*\n- one\n- **two**\n\nlast",
+            "literal \\* star and \\\\ slash",
+            "above\n***\nbelow",
+            "open\n***\n<!--private-->\nsecret\n***\nopen again",
+            "",
+        ]
+        for md in samples {
+            let attr = VersoRichText.attributedString(fromMarkdown: md, style: style)
+            let out = VersoRichText.markdown(from: attr)
+            #expect(out == md)
+        }
+    }
+
+    @Test("RichText formatting shortcuts mirror Linux markdown.rs Fmt tests")
+    func richTextTypingFollowsShortcuts() {
+        let style = VersoStyleConfig.defaultConfig(fontSize: 14, isDark: false)
+        let storage = NSTextStorage()
+        var pending: (location: Int, inline: Set<String>, block: String?)? = nil
+        var sel = NSRange(location: 0, length: 0)
+
+        func type(_ s: String) {
+            let (inline, block) = VersoRichText.activeFormat(in: storage, at: sel.location, pending: pending)
+            let attrs = style.attributes(inline: inline, block: block)
+            storage.replaceCharacters(in: sel, with: NSAttributedString(string: s, attributes: attrs))
+            sel = NSRange(location: sel.location + (s as NSString).length, length: 0)
+            if s.contains("\n") {
+                pending = nil
+            } else if var p = pending {
+                p.location = sel.location
+                pending = p
+            }
+        }
+
+        type("plain ")
+        _ = VersoRichText.toggleInline("bold", in: storage, selection: sel, style: style, pending: &pending)
+        type("bold ")
+        type("more")
+        _ = VersoRichText.toggleInline("bold", in: storage, selection: sel, style: style, pending: &pending)
+        type(" done")
+        #expect(VersoRichText.markdown(from: storage) == "plain **bold more** done")
+
+        type("\n")
+        _ = VersoRichText.setBlock("h1", in: storage, selection: sel, style: style, pending: &pending)
+        type("Heading")
+        type("\n")
+        type("body")
+        sel = VersoRichText.toggleBullet(in: storage, selection: sel, style: style)
+        let nextSel = VersoRichText.handleReturn(in: storage, selection: sel, style: style)
+        #expect(nextSel != nil)
+        sel = nextSel!
+        type("next")
+        #expect(VersoRichText.markdown(from: storage) == "plain **bold more** done\n# Heading\n- body\n- next")
+
+        // Block format chosen on empty line is undone by same shortcut
+        type("\n")
+        _ = VersoRichText.setBlock("h2", in: storage, selection: sel, style: style, pending: &pending)
+        _ = VersoRichText.setBlock("h2", in: storage, selection: sel, style: style, pending: &pending)
+        type("plain again")
+        sel = VersoRichText.insertDivider(in: storage, selection: sel, style: style)
+        type("after")
+        #expect(VersoRichText.markdown(from: storage).hasSuffix("- next\nplain again\n***\nafter"))
+
+        // Private marks only section under cursor, and toggles off again
+        sel = VersoRichText.togglePrivateSection(in: storage, selection: sel, style: style)
+        #expect(VersoRichText.markdown(from: storage).hasSuffix("plain again\n***\n<!--private-->\nafter"))
+        type(" more")
+        #expect(VersoRichText.markdown(from: storage).hasSuffix("***\n<!--private-->\nafter more"))
+        sel = VersoRichText.togglePrivateSection(in: storage, selection: sel, style: style)
+        #expect(VersoRichText.markdown(from: storage).hasSuffix("plain again\n***\nafter more"))
     }
 }
