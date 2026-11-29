@@ -284,7 +284,7 @@ public struct VersoMdRun: Codable, Equatable, Sendable {
 public enum VersoMdLine: Equatable, Sendable {
     case privateMark
     case hr
-    /// A question written by an agent ("Prompt me"), stored as `<!--prompt--> …`.
+    /// A question written by an agent ("Reflect"), stored as `<!--prompt--> …`.
     case prompt(String)
     case text(block: String?, bullet: Bool, runs: [VersoMdRun])
 }

@@ -50,8 +50,8 @@ struct WalkthroughView: View {
             body: "⇧⌘H marks the section you are in as private. Agents, MCP and verso ask, summarize and read never see it, even while the journal is unlocked. Locking hides everything; privacy mode only hides the screen."
         ),
         Card(
-            symbol: "text.bubble", keys: ["⇧⌘J"],
-            title: "Prompt me",
+            symbol: "text.bubble", keys: ["⌘R"],
+            title: "Reflect",
             body: "Ask an agent you choose — Claude, Codex, Gemini or a local Ollama model — for one question drawn from your past entries: last time, a month ago, a year ago. It is marked as not yours, never counted, and private writing is never sent."
         ),
         Card(

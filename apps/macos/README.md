@@ -78,9 +78,9 @@ Verso locks — forgetting every decrypted entry and showing the password screen
 
 Text pasted, dropped or inserted by a Service from another app is refused; photos and videos paste and drop as before, and text you copy inside Verso pastes back. Spell check, autocorrect and auto-capitalisation (sentences, “I”) are in **Settings → Writing assistance**, all off by default.
 
-## Prompt me
+## Reflect
 
-`⇧⌘J` (or the **prompt me** button beside the date, or the calendar panel) asks an agent for one question drawn from your past entries — your last entry, the last 2 weeks, 1 month ago, 1 year ago, or a custom range. Choose the backend in **Settings → Agents & private sections**: `claude`, `codex` or `gemini` CLIs already signed in on this Mac, or a local Ollama model. Private entries and sections are never sent; journal text goes only on standard input. The question is stored as a `<!--prompt-->` line, shown in quiet monospace as “a question for you”, and never counted as your writing.
+`⌘R` (or the **reflect** button beside the date, or the calendar panel) asks an agent for one question drawn from your past entries — your last entry, the last 2 weeks, 1 month ago, 1 year ago, or a custom range. Choose the backend in **Settings → Agents & private sections**: `claude`, `codex` or `gemini` CLIs already signed in on this Mac, or a local Ollama model. Private entries and sections are never sent; journal text goes only on standard input. The question is stored as a `<!--prompt-->` line, shown in quiet monospace as “a question for you”, and never counted as your writing.
 
 ## Welcome walkthrough
 
@@ -108,7 +108,7 @@ Press `⌘/` or `F1` in the app for the full in-app cheatsheet.
 | `⇧⌘L` | Bullet list |
 | `⇧⌘D` | Divider |
 | `⇧⌘H` | Keep section private from agents |
-| `⇧⌘J` | Prompt me: a question from past entries |
+| `⌘R` | Reflect: a question from past entries |
 | `⇧⌘P` | Privacy mode (ticker veil) |
 | `⌥⌘[` / `⌥⌘]` | Fewer / more characters shown in privacy mode |
 | `⌘O` | Attach photos or videos (or paste, or drag-and-drop, or Continuity Camera) |

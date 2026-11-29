@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - "Prompt me": a question grounded in past entries
+// MARK: - "Reflect": a question grounded in past entries
 
 public enum VersoPromptSource: Equatable, Sendable, Hashable {
     case lastEntry

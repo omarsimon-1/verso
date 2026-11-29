@@ -155,7 +155,7 @@ struct SettingsView: View {
         }
         heading("Every word in Verso was typed by you", p)
         explain("Verso only takes text you type. Pasting, dropping or using a Service to insert text from another app is turned away, so nothing in your journal was copied in from somewhere else. Photos and videos still paste and drop as usual, and text you copy inside Verso (from today or an old entry) pastes back fine. Copying out of Verso to quote a line elsewhere works normally.", p)
-        explain("Things that would type for you are off for good: text replacements, completions, inline predictions and Writing Tools. Agent questions from Prompt me are inserted by Verso, clearly marked as not yours, and never count as your writing.", p)
+        explain("Things that would type for you are off for good: text replacements, completions, inline predictions and Writing Tools. Agent questions from Reflect are inserted by Verso, clearly marked as not yours, and never count as your writing.", p)
     }
 
     @ViewBuilder
@@ -218,8 +218,8 @@ struct SettingsView: View {
     private func agents(_ p: VersoPalette) -> some View {
         explain("While Verso is unlocked, coding agents can read your journal through the verso command (search, read, ask, summarize) and its MCP server. They only ever see what is not private.", p)
         heading("Private sections  ⇧⌘H", p)
-        explain("⇧⌘H marks the section under the cursor — the stretch between two dividers — as private. Private sections and entries are never handed to agents, MCP, verso ask/summarize/read, or Prompt me, even while unlocked. That is different from locking (nobody can read anything) and from privacy mode (only the screen is hidden).", p)
-        heading("Prompt me  ⇧⌘J", p)
+        explain("⇧⌘H marks the section under the cursor — the stretch between two dividers — as private. Private sections and entries are never handed to agents, MCP, verso ask/summarize/read, or Reflect, even while unlocked. That is different from locking (nobody can read anything) and from privacy mode (only the screen is hidden).", p)
+        heading("Reflect  ⌘R", p)
         explain("Writes one question into today's page, drawn from past entries you choose — your last entry, the last two weeks, a month ago, a year ago, or a custom range. Only non-private text is sent, on the agent's standard input (never its command line). The question is marked as not yours, isn't counted in words or streaks, and is never sent back to an agent later.", p)
         group(p) {
             ForEach(Array(VersoPromptBackend.allCases.enumerated()), id: \.offset) { idx, b in

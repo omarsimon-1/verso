@@ -524,10 +524,10 @@ struct VersoMacApp: App {
 
                 Divider()
 
-                Button("Prompt Me…") {
+                Button("Reflect…") {
                     state.togglePromptPicker()
                 }
-                .keyboardShortcut("j", modifiers: [.command, .shift])
+                .keyboardShortcut("r", modifiers: .command)
                 .disabled(!state.isUnlocked)
             }
 

@@ -70,67 +70,73 @@ struct DayPageView: View {
 
     @ViewBuilder
     private func dateHeader(p: VersoPalette, px: CGFloat) -> some View {
-        let lit = isHoveringDate || forceHeaderHover || state.forceHeaderHoverForSnapshot
+        let lit = isHoveringDate || isHoveringPrompt || forceHeaderHover || state.forceHeaderHoverForSnapshot
+        let showReflect = state.currentDay == .today() && (lit || state.isPrompting)
         HStack(spacing: 0) {
             HStack(spacing: 0) {
-                Text(state.currentDay.headerTitle)
-                    .font(VersoTypography.monoFont(size: max(11, px - 2)))
-                    .foregroundStyle(lit ? p.fg.opacity(0.85) : p.muted)
-                // Always visible; hovering the date row brightens it.
-                Text("≡")
-                    .font(VersoTypography.monoFont(size: px, weight: lit ? .semibold : .regular))
-                    .foregroundStyle(lit ? p.fg : p.muted)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 1)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(lit ? p.rowSelected : Color.clear)
-                    )
-                    .padding(.leading, 6)
-                    .help("Calendar, totals and search (⇧⌘M)")
+                HStack(spacing: 0) {
+                    Text(state.currentDay.headerTitle)
+                        .font(VersoTypography.monoFont(size: max(11, px - 2)))
+                        .foregroundStyle(lit ? p.fg.opacity(0.85) : p.muted)
+                    // Always visible; hovering the date row brightens it.
+                    Text("≡")
+                        .font(VersoTypography.monoFont(size: px, weight: lit ? .semibold : .regular))
+                        .foregroundStyle(lit ? p.fg : p.muted)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 1)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(isHoveringDate || forceHeaderHover || state.forceHeaderHoverForSnapshot ? p.rowSelected : Color.clear)
+                        )
+                        .padding(.leading, 6)
+                        .help("Calendar, totals and search (⇧⌘M)")
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    state.toggleCalendar()
+                }
+                // Reflect appears beside ≡ only while the header is hovered.
+                reflectButton(p: p)
+                    .padding(.leading, 8)
+                    .opacity(showReflect ? 1 : 0)
+                    .allowsHitTesting(showReflect)
+                    .accessibilityHidden(!showReflect)
             }
             .contentShape(Rectangle())
             .onHover { hovering in
                 isHoveringDate = hovering
             }
-            .onTapGesture {
-                state.toggleCalendar()
-            }
-            .animation(.easeInOut(duration: 0.12), value: lit)
+            .animation(.easeInOut(duration: 0.14), value: lit)
             Spacer(minLength: 8)
             if state.isDemo {
                 Text("demo journal")
                     .font(VersoTypography.monoFont(size: max(10, px - 3)))
                     .foregroundStyle(p.muted.opacity(0.65))
-                    .padding(.trailing, state.currentDay == .today() ? 12 : 0)
-            }
-            if state.currentDay == .today() {
-                promptButton(p: p)
             }
         }
         .padding(.top, 36)
         .padding(.bottom, 20)
     }
 
-    private func promptButton(p: VersoPalette) -> some View {
+    private func reflectButton(p: VersoPalette) -> some View {
         Button {
             state.togglePromptPicker()
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "text.bubble")
                     .font(.system(size: 11, weight: .medium))
-                Text(state.isPrompting ? "asking…" : "prompt me")
+                Text(state.isPrompting ? "asking…" : "reflect")
                     .font(VersoTypography.monoFont(size: 11))
             }
-            .foregroundStyle(isHoveringPrompt ? p.fg : p.fg.opacity(0.7))
+            .foregroundStyle(isHoveringPrompt ? p.fg : p.fg.opacity(0.75))
             .padding(.horizontal, 10)
-            .padding(.vertical, 4)
+            .padding(.vertical, 3)
             .background(Capsule().fill(isHoveringPrompt ? p.rowSelected : Color.clear))
             .overlay(Capsule().strokeBorder(isHoveringPrompt ? p.fg.opacity(0.4) : p.rule, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .onHover { isHoveringPrompt = $0 }
-        .help("A question from your past entries (⇧⌘J)")
+        .help("Reflect — a question from your past entries (⌘R)")
     }
 
     @ViewBuilder

@@ -4,11 +4,16 @@
 
 > **Relaunch needed.** `build-app.sh --install` replaced `apps/macos/build/Verso.app` and `~/Sites/verso/Verso.app` on disk. The Verso process that was already running keeps the old binary until it is quit and reopened: `open ~/Sites/verso/Verso.app --args --demo` (password `verso-demo`).
 
+### Follow-ups after Omar's lock-screen test
+- **Lock screen:** "Your journal is locked" removed; the lock icon sits inline to the right of the `verso` wordmark on unlock, create and change-password; the ⏎ hint lives inside each field as a faded trailing label (`unlock`, `next`, `create`, `continue`, `change`) that dims while typing; nothing sits under the field except error text (and `cancel · esc` when changing the password). A correct password turns `lock` into `lock.open` for ~0.4 s before the journal appears (locking during that moment closes the vault instead); a wrong one shakes the field. Test: `unlockReveal`.
+- **Reflect** (was "Prompt me"): renamed in the UI, menus, Settings, walkthrough, shortcuts sheet and docs; storage marker unchanged (`<!--prompt-->`). Shortcut `⌘R` (no conflict; replaces ⇧⌘J). The button is hidden until the date header is hovered and then appears beside ≡, which stays visible and only brightens. Shots: `today.png` (hidden), `today-hover.png` (revealed), `reflect-picker*.png`, `walkthrough-reflect.png`, plus `unlock-typed.png`, `unlock-opening.png`, `change-password.png`.
+- Tests: Rust 6, Swift 32 (19 core + 13 app). Reinstalled; quit and reopen Verso to see it.
+
 ### Commits
 - `99438bf` feat(core): `<!--prompt-->` agent-question line, atomic-line deletion, preview separators
-- `e7d2203` feat(macos): typed-text marker, paste policy, writing assistance, Prompt me engine
+- `e7d2203` feat(macos): typed-text marker, paste policy, writing assistance, Reflect engine
 - `d3444d8` feat(macos): editor deletes dividers/prompts whole with undo, refuses outside text, opt-in writing assistance
-- `5de0a0a` fix(macos): lock on window close, background grace and idle; Settings, walkthrough, Prompt me, panel redesign
+- `5de0a0a` fix(macos): lock on window close, background grace and idle; Settings, walkthrough, Reflect, panel redesign
 - `f445c73` fix(macos): snapshots render from a throwaway vault copy; round-2 scenes and polish
 - *(this docs commit)*
 
@@ -26,7 +31,7 @@
 | 7 | Boxed lock / create / change-password / wrong-password design | done |
 | 8+10 | Panel search bar, labelled ticker under the grid, stat cards, footer shortcuts button; heading/body run-on fixed (` · ` separators) | done |
 | A | Human-only text: paste/drag/Services refuse outside text; Verso-copied text and images accepted | done |
-| B | Prompt me (⇧⌘J, button beside the date, panel footer): 5 sources, claude/codex/gemini/Ollama, private withheld, marked block, not counted | done |
+| B | Reflect (⌘R, button beside the date, panel footer): 5 sources, claude/codex/gemini/Ollama, private withheld, marked block, not counted | done |
 
 ### How ⌘W-then-reopen was verified (headless)
 `AppBehaviourTests.windowCloseLocks` unlocks a throwaway vault, hosts `RootView` in a real off-screen `NSWindow` (never ordered on screen), registers it through the app delegate's `watchMainWindow` (the same path the app uses), and calls `performClose(nil)` — what ⌘W and the close button send. It asserts `isUnlocked == false`, entries and draft are empty, `lastLockReason == .windowClosed`, then builds a second window the same way and checks the view tree contains an `NSSecureTextField` and no `VersoNSTextView` (lock screen only). `staleUnlockedStateLocksOnAppear`, `hideGrace` and `idleTimeout` cover the other paths with an injected clock. The running app was not touched.
@@ -36,13 +41,13 @@
 - Swift: `apps/macos/scripts/test.sh` — 31 passed (19 VersoCore incl. 11 new; 12 new VersoAppTests).
 
 ### Screenshots
-`apps/macos/build/shots-round2/{light,dark}/` — 30 each: `unlock`, `unlock-wrong`, `create`, `today`, `today-hover`, `today-prompt`, `today-divider`, `media`, `formatting`, `calendar`, `calendar-search`, `calendar-ticker`, `prompt-picker`, `prompt-picker-custom`, `walkthrough-1`, `walkthrough-privacy`, `walkthrough-prompt`, `search`, `privacy`, `shortcuts`, `settings-{writing,assistance,privacy,agents,touchID,sync,backup,cli}`, `settings-agents-more`, `settings-privacy-more`. Rendered off-screen (`.prohibited` activation policy, `cacheDisplay`) from a temporary copy of the demo vault.
+`apps/macos/build/shots-round2/{light,dark}/` — 30 each: `unlock`, `unlock-wrong`, `create`, `today`, `today-hover`, `today-prompt`, `today-divider`, `media`, `formatting`, `calendar`, `calendar-search`, `calendar-ticker`, `reflect-picker`, `reflect-picker-custom`, `walkthrough-1`, `walkthrough-privacy`, `walkthrough-reflect`, `search`, `privacy`, `shortcuts`, `settings-{writing,assistance,privacy,agents,touchID,sync,backup,cli}`, `settings-agents-more`, `settings-privacy-more`. Rendered off-screen (`.prohibited` activation policy, `cacheDisplay`) from a temporary copy of the demo vault.
 
 ### Known gaps
 - Linux GTK shows a `<!--prompt-->` line as literal text (no data loss); GTK is not built here (no gtk4), only `--no-default-features`.
 - Text copied in Verso before a relaunch won't paste back after it (per-launch marker key; fails closed).
 - The ticker marquee animates only in the live app; snapshots show its static first frame.
-- Prompt me against a live model was not exercised (tests and snapshots use a stub, as required).
+- Reflect against a live model was not exercised (tests and snapshots use a stub, as required).
 
 ---
 

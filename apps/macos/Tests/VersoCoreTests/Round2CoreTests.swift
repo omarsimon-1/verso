@@ -47,7 +47,7 @@ struct Round2CoreTests {
         #expect((try? VersoText.search(entries: [promptOnly], query: "move"))?.isEmpty == true)
     }
 
-    @Test("Prompt me withholds private entries, private sections and earlier prompts")
+    @Test("Reflect withholds private entries, private sections and earlier prompts")
     func promptSourceWithholding() {
         let today = VersoDayKey(year: 2026, month: 11, day: 28)
         let all = [

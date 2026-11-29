@@ -1,7 +1,7 @@
 import SwiftUI
 import VersoCore
 
-/// "Prompt me" (⇧⌘J): choose which past entries the question should come from.
+/// "Reflect" (⌘R): choose which past entries the question should come from.
 struct PromptPickerView: View {
     @Bindable var state: AppState
 
@@ -18,11 +18,11 @@ struct PromptPickerView: View {
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("prompt me")
+                Text("reflect")
                     .font(VersoTypography.monoFont(size: 13, weight: .semibold))
                     .foregroundStyle(p.fg)
                 Spacer()
-                Text("⇧⌘J")
+                Text("⌘R")
                     .font(VersoTypography.monoFont(size: 10))
                     .foregroundStyle(p.muted)
             }

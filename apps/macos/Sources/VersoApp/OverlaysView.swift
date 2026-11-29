@@ -240,7 +240,7 @@ struct CalendarOverlayView: View {
             FooterButton(symbol: "sun.max", title: "Today", key: "⌘T", palette: p) {
                 state.goTo(.today())
             }
-            FooterButton(symbol: "text.bubble", title: "Prompt me", key: "⇧⌘J", palette: p) {
+            FooterButton(symbol: "text.bubble", title: "Reflect", key: "⌘R", palette: p) {
                 state.togglePromptPicker()
             }
             Spacer()
@@ -620,7 +620,7 @@ struct ShortcutsOverlayView: View {
         ("⇧⌘L", "bullet list"),
         ("⇧⌘D", "divider"),
         ("⇧⌘H", "keep this section private from agents"),
-        ("⇧⌘J", "prompt me: a question from past entries"),
+        ("⌘R", "reflect: a question from past entries"),
         ("⇧⌘P", "show only the last few characters"),
         ("⌥⌘[ / ⌥⌘]", "  fewer / more characters shown"),
         ("⌘O", "attach photos or videos (or paste, or drop)"),
