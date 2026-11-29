@@ -10,11 +10,18 @@ public enum PasswordScreenMode: Equatable {
     case changeNew
 }
 
+/// Why the journal locked. Every reason drops decrypted state the same way.
+public enum LockReason: String, Equatable, Sendable {
+    case user, windowClosed, hidden, idle, sleep, screenLocked, userSwitched, quit
+}
+
 public enum OverlayPanel: Equatable {
     case none
     case search
     case calendar
     case shortcuts
+    case walkthrough
+    case prompt
 }
 
 @MainActor
@@ -47,6 +54,11 @@ public final class AppState {
     public var currentDay: VersoDayKey = .today()
     public var draftEntry: VersoEntry = VersoEntry()
     public var draftSaved: Bool = false
+    /// The draft began when the previous entry was finished, so it shows its time already.
+    public var draftStamped: Bool = false
+    /// The entry finished by the last ⌘↩, while the new draft after it is still untouched:
+    /// ⌘Z or Backspace at the draft's start brings it back as the live draft.
+    public private(set) var recentlyFinished: VersoEntry?
     public var editorReloadToken: UUID = UUID()
     public var focusDraftToken: UUID = UUID()
 
@@ -65,6 +77,27 @@ public final class AppState {
     public var searchHits: [VersoSearchHit] = []
     public var searchSelectionIndex: Int = 0
 
+    // Calendar panel search (same search as ⌘F)
+    public var panelQuery: String = ""
+    public var panelHits: [VersoSearchHit] = []
+    public var panelSelection: Int = 0
+    public var panelFocusToken = UUID()
+
+    // Writing assistance (all off by default) and first-run walkthrough
+    public var writingAssistance = VersoWritingAssistance()
+    public var walkthroughStep: Int = 0
+
+    // Prompt me
+    public var promptBackend: VersoPromptBackend = .claude
+    public var promptOllamaModel: String = ""
+    public var promptSource: VersoPromptSource = .lastEntry
+    public var promptCustomFrom: VersoDayKey = VersoDayKey.today().adding(days: -30)
+    public var promptCustomTo: VersoDayKey = VersoDayKey.today().adding(days: -1)
+    public var promptStatus: String = ""
+    public var isPrompting: Bool = false
+    /// Injected in tests so no real model is ever called.
+    public var promptRunnerOverride: (any VersoPromptRunner)?
+
     // Privacy mode (veil)
     public var veilChars: Int? = nil
     public var savedVeilChars: Int = 12
@@ -81,7 +114,15 @@ public final class AppState {
     public var backupStatus: String = ""
     public var touchIDEnabled: Bool = false
     public var menuBarExtraEnabled: Bool = false
+    /// Idle auto-lock in minutes (0 = idle timer off; every other lock trigger stays on).
     public var idleMinutes: Int = 5
+    public static let idleChoices = [1, 5, 15, 30, 0]
+    /// Seconds Verso may sit in the background (hidden or another app active) before it locks.
+    public var hideGraceSeconds: TimeInterval = 20
+    public private(set) var inactiveSince: Date?
+    public private(set) var lastLockReason: LockReason?
+    /// Main windows currently on screen; the journal never stays unlocked with none.
+    public private(set) var openWindowCount = 0
     public var cliInstallStatus: String = ""
 
     // Internal timers & IPC
@@ -115,6 +156,12 @@ public final class AppState {
         self.syncHost = VersoConfig.get("sync-host") ?? ""
         self.backupDir = VersoConfig.get("backup-dir") ?? ""
         self.menuBarExtraEnabled = VersoConfig.get("menubar-extra") == "1"
+        self.writingAssistance = VersoWritingAssistance.load()
+        self.promptBackend = VersoPromptBackend.load()
+        self.promptOllamaModel = VersoConfig.get(VersoPromptBackend.ollamaModelKey) ?? ""
+        if let m = VersoConfig.get("idle-minutes").flatMap(Int.init), m >= 0 {
+            self.idleMinutes = m
+        }
         if let idleEnv = ProcessInfo.processInfo.environment["VERSO_IDLE_MINUTES"], let m = Int(idleEnv) {
             self.idleMinutes = max(0, m)
         }
@@ -257,6 +304,9 @@ public final class AppState {
                 switch res {
                 case .success(let (v, es)):
                     self.completeUnlock(vault: v, entries: es, password: password)
+                    if create && !self.walkthroughSeen {
+                        self.openWalkthrough()
+                    }
                 case .failure(let err):
                     self.lockMessage = err.localizedDescription
                 }
@@ -273,6 +323,8 @@ public final class AppState {
         self.currentDay = .today()
         self.draftEntry = VersoEntry()
         self.draftSaved = false
+        self.draftStamped = false
+        self.recentlyFinished = nil
         self.draftPlainTail = ""
         self.veilChars = nil
         self.activeOverlay = .none
@@ -359,8 +411,10 @@ public final class AppState {
         }
     }
 
-    public func lock() {
+    public func lock(reason: LockReason = .user) {
+        inactiveSince = nil
         guard isUnlocked else { return }
+        lastLockReason = reason
         saveDraftNow()
         saveTask?.cancel()
         saveTask = nil
@@ -370,12 +424,19 @@ public final class AppState {
         entries = []
         draftEntry = VersoEntry()
         draftSaved = false
+        draftStamped = false
+        recentlyFinished = nil
         draftPlainTail = ""
+        panelQuery = ""
+        panelHits = []
         lastUnlockPassword = nil
         veilChars = nil
         activeOverlay = .none
         searchQuery = ""
         searchHits = []
+        editorActionHandler = nil
+        currentDay = .today()
+        editorReloadToken = UUID()
         pwMode = vaultExists ? .unlock : .create
         lockMessage = pwMode == .create ? "new password, twice · it cannot be recovered" : ""
 
@@ -440,16 +501,16 @@ public final class AppState {
             let d = e.dayKey
             guard d.month == currentDay.month && d.day == currentDay.day && d.year < currentDay.year else { continue }
             if seen.last?.0 != d {
-                let text = VersoText.plain(e.text)
-                    .split(whereSeparator: { $0.isWhitespace })
-                    .joined(separator: " ")
-                seen.append((d, String(text.prefix(70))))
+                let text = VersoText.previewLine(entries.filter { $0.dayKey == d }, limit: 90)
+                guard !text.isEmpty else { continue }
+                seen.append((d, text))
             }
         }
         return seen.reversed()
     }
 
     public func updateDraftText(_ markdown: String, plainText: String? = nil) {
+        if markdown != draftEntry.text { recentlyFinished = nil }
         draftEntry.text = markdown
         if let plainText {
             draftPlainTail = plainText
@@ -475,6 +536,7 @@ public final class AppState {
         guard let vault else { return }
         let isEmpty = VersoText.plain(draftEntry.text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && draftEntry.media.isEmpty
+            && !draftEntry.text.contains(VersoText.promptMarkerMD)
         if isEmpty {
             if draftSaved && !draftEntry.id.isEmpty {
                 vault.deleteEntry(id: draftEntry.id)
@@ -487,8 +549,13 @@ public final class AppState {
         }
         if draftEntry.id.isEmpty {
             let now = Date()
-            draftEntry.created = VersoEntry.formatLocalRFC3339(now)
-            draftEntry.id = VersoEntry.makeEntryID(from: now)
+            if draftStamped, let started = VersoEntry.parseRFC3339(draftEntry.created) {
+                // Keep the time the entry began (when the previous one was finished).
+                draftEntry.id = VersoEntry.makeEntryID(from: started)
+            } else {
+                draftEntry.created = VersoEntry.formatLocalRFC3339(now)
+                draftEntry.id = VersoEntry.makeEntryID(from: now)
+            }
         }
         let snapshot = draftEntry
         do {
@@ -515,17 +582,56 @@ public final class AppState {
         } else if !draftSaved {
             return
         } else {
-            draftEntry = VersoEntry()
+            recentlyFinished = draftEntry
+            let now = Date()
+            draftEntry = VersoEntry(created: VersoEntry.formatLocalRFC3339(now))
             draftSaved = false
+            draftStamped = true
             draftPlainTail = ""
         }
         editorReloadToken = UUID()
         focusDraftToken = UUID()
     }
 
+    /// The small time line above the live draft: shown at once for an entry started by ⌘↩.
+    public var draftStampLabel: String {
+        if draftEntry.id.isEmpty && draftStamped {
+            return draftEntry.private ? "\(draftEntry.timeLabel) · private" : draftEntry.timeLabel
+        }
+        return draftEntry.stampLabel
+    }
+
+    public var canUndoFinish: Bool {
+        guard let prev = recentlyFinished, isUnlocked, currentDay == .today(), prev.dayKey == .today() else { return false }
+        return draftEntry.media.isEmpty && !draftSaved
+    }
+
+    /// Un-finishes the entry finished a moment ago: the hairline goes and it is the live draft
+    /// again, with anything already typed in the new draft joined on after it. Older entries
+    /// stay append-only.
+    @discardableResult
+    public func undoFinishEntry(currentMarkdown: String? = nil) -> Bool {
+        guard canUndoFinish, var prev = recentlyFinished else { return false }
+        let extra = currentMarkdown ?? draftEntry.text
+        if !VersoText.plain(extra).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || extra.contains(VersoText.promptMarkerMD) {
+            prev.text = prev.text.isEmpty ? extra : prev.text + "\n" + extra
+        }
+        recentlyFinished = nil
+        draftEntry = prev
+        draftSaved = entries.contains { $0.id == prev.id }
+        draftStamped = false
+        draftPlainTail = VersoText.plain(prev.text)
+        saveDraftNow()
+        editorReloadToken = UUID()
+        focusDraftToken = UUID()
+        return true
+    }
+
     public func goTo(_ day: VersoDayKey) {
         guard isUnlocked else { return }
         saveDraftNow()
+        if day != currentDay { recentlyFinished = nil }
         currentDay = day
         activeOverlay = .none
         editorReloadToken = UUID()
@@ -670,6 +776,166 @@ public final class AppState {
     public func openSearchHit(at index: Int) {
         guard searchHits.indices.contains(index), let day = searchHits[index].dayKey else { return }
         goTo(day)
+    }
+
+    // MARK: - Calendar panel search
+
+    public func updatePanelSearch(query: String) {
+        panelQuery = query
+        panelHits = (try? VersoText.search(entries: entries, query: query, limit: 30)) ?? []
+        panelSelection = 0
+    }
+
+    public func movePanelSelection(_ delta: Int) {
+        guard !panelHits.isEmpty else { return }
+        panelSelection = min(max(0, panelSelection + delta), panelHits.count - 1)
+    }
+
+    public func openPanelHit(at index: Int) {
+        guard panelHits.indices.contains(index), let day = panelHits[index].dayKey else { return }
+        panelQuery = ""
+        panelHits = []
+        goTo(day)
+    }
+
+    /// Selected-day text for the ticker under the calendar, with what it is.
+    public var calendarPreview: (label: String, text: String) {
+        let sel = calendarSelected
+        let today = VersoDayKey.today()
+        let own = entries.filter { $0.dayKey == sel }
+        let text = VersoText.previewLine(own)
+        let name = sel == today ? "today" : sel.shortDateTitle.lowercased()
+        if !text.isEmpty { return (name, text) }
+        let earlier = entries.filter { $0.dayKey.month == sel.month && $0.dayKey.day == sel.day && $0.dayKey.year < sel.year }
+        if let latest = earlier.map(\.dayKey.year).max() {
+            let t = VersoText.previewLine(earlier.filter { $0.dayKey.year == latest })
+            if !t.isEmpty { return ("on this day · \(latest)", t) }
+        }
+        return (name, "")
+    }
+
+    // MARK: - Writing assistance & walkthrough
+
+    public func setWritingAssistance(_ wa: VersoWritingAssistance) {
+        writingAssistance = wa
+        wa.save()
+    }
+
+    public var walkthroughSeen: Bool {
+        VersoConfig.get("walkthrough-seen") == "1"
+    }
+
+    public func openWalkthrough() {
+        guard isUnlocked else { return }
+        walkthroughStep = 0
+        activeOverlay = .walkthrough
+    }
+
+    public func finishWalkthrough() {
+        VersoConfig.set("walkthrough-seen", value: "1")
+        closeOverlays()
+    }
+
+    // MARK: - Prompt me
+
+    public func setPromptBackend(_ b: VersoPromptBackend) {
+        promptBackend = b
+        VersoConfig.set(VersoPromptBackend.configKey, value: b.rawValue)
+    }
+
+    public func setPromptOllamaModel(_ m: String) {
+        let t = m.trimmingCharacters(in: .whitespacesAndNewlines)
+        promptOllamaModel = t
+        VersoConfig.set(VersoPromptBackend.ollamaModelKey, value: t.isEmpty ? nil : t)
+    }
+
+    public func backendExecutable(_ b: VersoPromptBackend) -> URL? {
+        b == .ollama ? nil : VersoCLILocator.locate(b.rawValue)
+    }
+
+    /// What is missing before the chosen backend can run, or nil when it looks ready.
+    public func backendProblem(_ b: VersoPromptBackend) -> String? {
+        if promptRunnerOverride != nil || b == .ollama { return nil }
+        return backendExecutable(b) == nil
+            ? "\(b.rawValue) is not installed (looked in your PATH, ~/.local/bin, /opt/homebrew/bin). Install it and sign in, or pick another backend in Settings → Agents."
+            : nil
+    }
+
+    public var resolvedPromptSource: VersoPromptSource {
+        if case .custom = promptSource { return .custom(from: promptCustomFrom, to: promptCustomTo) }
+        return promptSource
+    }
+
+    public func promptMaterial(for source: VersoPromptSource) -> VersoPromptMaterial {
+        let picked = VersoPromptEngine.entries(for: source, in: entries, excludingID: draftEntry.id.isEmpty ? nil : draftEntry.id)
+        return VersoPromptEngine.material(from: picked)
+    }
+
+    public func togglePromptPicker() {
+        guard isUnlocked else { return }
+        if activeOverlay == .prompt {
+            closeOverlays()
+        } else {
+            if currentDay != .today() { goTo(.today()) }
+            saveDraftNow()
+            promptStatus = ""
+            activeOverlay = .prompt
+        }
+    }
+
+    /// Asks the chosen backend for one question grounded in the chosen past entries and
+    /// writes it into today's draft as a marked prompt line.
+    public func runPrompt() async {
+        guard isUnlocked, !isPrompting else { return }
+        let source = resolvedPromptSource
+        let material = promptMaterial(for: source)
+        if material.isEmpty {
+            promptStatus = material.withheldEntries + material.withheldSections > 0
+                ? "Only private writing there, and private writing is never sent. Nothing was asked."
+                : "Nothing written for \(source.title.lowercased()) yet. Nothing was asked."
+            return
+        }
+        let runner: any VersoPromptRunner
+        if let o = promptRunnerOverride {
+            runner = o
+        } else if promptBackend == .ollama {
+            runner = VersoOllamaPromptRunner(model: promptOllamaModel.isEmpty ? nil : promptOllamaModel)
+        } else if let exe = backendExecutable(promptBackend) {
+            runner = VersoCLIPromptRunner(backend: promptBackend, executable: exe)
+        } else {
+            promptStatus = backendProblem(promptBackend) ?? "Backend unavailable."
+            return
+        }
+        isPrompting = true
+        promptStatus = "Asking \(promptBackend.shortName)… (\(material.summary))"
+        defer { isPrompting = false }
+        do {
+            let reply = try await runner.run(prompt: VersoPromptEngine.prompt(source: source, material: material))
+            let q = VersoPromptEngine.cleanReply(reply)
+            guard !q.isEmpty else {
+                promptStatus = "\(promptBackend.shortName) gave no question back."
+                return
+            }
+            insertPrompt(q)
+        } catch {
+            promptStatus = error.localizedDescription
+        }
+    }
+
+    /// Writes a prompt line into today's draft (through the editor, so it is undoable).
+    public func insertPrompt(_ question: String) {
+        guard isUnlocked else { return }
+        if currentDay != .today() { goTo(.today()) }
+        activeOverlay = .none
+        promptStatus = ""
+        if let handler = editorActionHandler {
+            handler(.insertPrompt(question))
+        } else {
+            let line = "\(VersoText.promptMarkerMD) \(question.split(whereSeparator: { $0.isWhitespace }).joined(separator: " "))"
+            updateDraftText(draftEntry.text.isEmpty ? line + "\n" : draftEntry.text + "\n" + line + "\n")
+            editorReloadToken = UUID()
+        }
+        focusDraftToken = UUID()
     }
 
     public func toggleShortcuts() {
@@ -884,7 +1150,7 @@ public final class AppState {
     }
 
     public func shutdown() {
-        lock()
+        lock(reason: .quit)
         ipcServer?.stop()
         ipcServer = nil
         idleTimer?.invalidate()
@@ -892,29 +1158,76 @@ public final class AppState {
         cleanTempMedia()
     }
 
+    // MARK: - Auto-lock: window close, background grace, idle
+
+    public func setIdleMinutes(_ m: Int) {
+        idleMinutes = max(0, m)
+        VersoConfig.set("idle-minutes", value: String(idleMinutes))
+    }
+
+    /// A main window closed (⌘W, the close button, or the last window going away).
+    /// `remaining` is how many main windows are still open; with none, the journal locks.
+    public func mainWindowDidClose(remaining: Int) {
+        openWindowCount = max(0, remaining)
+        if openWindowCount == 0 {
+            lock(reason: .windowClosed)
+        }
+    }
+
+    /// A main window is about to show while `alreadyOpen` others are open. With none open the
+    /// journal must not be readable: locking here guarantees a reopened window only ever
+    /// builds the lock screen.
+    public func mainWindowWillAppear(alreadyOpen: Int) {
+        if alreadyOpen == 0 && isUnlocked {
+            lock(reason: .windowClosed)
+        }
+        openWindowCount = alreadyOpen + 1
+    }
+
+    public func appDidResignActive(at now: Date = Date()) {
+        if inactiveSince == nil { inactiveSince = now }
+        let grace = hideGraceSeconds
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(grace + 0.5))
+            self?.checkAutoLock()
+        }
+    }
+
+    public func appDidBecomeActive() {
+        inactiveSince = nil
+    }
+
+    /// Runs the background-grace and idle rules against `now` (injectable for tests).
+    public func checkAutoLock(now: Date = Date()) {
+        guard isUnlocked else { return }
+        if let since = inactiveSince, now.timeIntervalSince(since) >= hideGraceSeconds {
+            lock(reason: .hidden)
+            return
+        }
+        if idleMinutes > 0, now.timeIntervalSince(lastActivity) > TimeInterval(idleMinutes * 60) {
+            lock(reason: .idle)
+        }
+    }
+
     private func startIdleWatchdog() {
-        idleTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.isUnlocked, self.idleMinutes > 0 else { return }
-                let elapsed = Date().timeIntervalSince(self.lastActivity)
-                if elapsed > TimeInterval(self.idleMinutes * 60) {
-                    self.lock()
-                }
+                self?.checkAutoLock()
             }
         }
     }
 
     private func observeSystemEvents() {
         let ws = NSWorkspace.shared.notificationCenter
-        let lockNames: [NSNotification.Name] = [
-            NSWorkspace.willSleepNotification,
-            NSWorkspace.screensDidSleepNotification,
-            NSWorkspace.sessionDidResignActiveNotification,
+        let lockNames: [(NSNotification.Name, LockReason)] = [
+            (NSWorkspace.willSleepNotification, .sleep),
+            (NSWorkspace.screensDidSleepNotification, .sleep),
+            (NSWorkspace.sessionDidResignActiveNotification, .userSwitched),
         ]
-        for name in lockNames {
+        for (name, reason) in lockNames {
             ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.lock()
+                    self?.lock(reason: reason)
                 }
             }
         }
@@ -925,8 +1238,22 @@ public final class AppState {
         ] {
             dnc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.lock()
+                    self?.lock(reason: .screenLocked)
                 }
+            }
+        }
+        let nc = NotificationCenter.default
+        for name in [NSApplication.didResignActiveNotification, NSApplication.didHideNotification] {
+            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.appDidResignActive()
+                }
+            }
+        }
+        nc.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.checkAutoLock()
+                self?.appDidBecomeActive()
             }
         }
         dnc.addObserver(

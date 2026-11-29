@@ -32,9 +32,28 @@ final class VersoAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
+            // No window was showing, so the journal must not be readable when one comes back.
+            if state?.openWindowCount == 0 { state?.lock(reason: .windowClosed) }
             NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
         }
         return true
+    }
+
+    private var observedWindows = Set<ObjectIdentifier>()
+
+    /// Locks the journal when the main window closes (⌘W, close button, last window).
+    func watchMainWindow(_ win: NSWindow) {
+        let id = ObjectIdentifier(win)
+        guard !observedWindows.contains(id) else { return }
+        state?.mainWindowWillAppear(alreadyOpen: observedWindows.count)
+        observedWindows.insert(id)
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: win, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.observedWindows.remove(id)
+                self.state?.mainWindowDidClose(remaining: self.observedWindows.count)
+            }
+        }
     }
 
     func configureMainWindowAppearance() {
@@ -139,11 +158,39 @@ final class VersoAppDelegate: NSObject, NSApplicationDelegate {
                 state.cancelPasswordChange()
                 return true
             }
+            if state.activeOverlay == .calendar && !state.panelQuery.isEmpty {
+                state.updatePanelSearch(query: "")
+                return true
+            }
+            if state.activeOverlay == .walkthrough {
+                state.finishWalkthrough()
+                return true
+            }
             if state.activeOverlay != .none {
                 state.closeOverlays()
                 return true
             }
             return false
+        }
+
+        // Walkthrough: arrows and Return step through the cards.
+        if state.activeOverlay == .walkthrough && mods.isEmpty {
+            switch keyCode {
+            case 124, 36, 76:
+                if state.walkthroughStep >= WalkthroughView.cards.count - 1 { state.finishWalkthrough() } else { state.walkthroughStep += 1 }
+                return true
+            case 123:
+                state.walkthroughStep = max(0, state.walkthroughStep - 1)
+                return true
+            default:
+                return true
+            }
+        }
+
+        // Prompt picker: Return asks.
+        if state.activeOverlay == .prompt && mods.isEmpty && (keyCode == 36 || keyCode == 76) {
+            Task { await state.runPrompt() }
+            return true
         }
 
         // Password change screen owns all other keys
@@ -157,7 +204,12 @@ final class VersoAppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
 
-        // Calendar keyboard navigation
+        // Calendar panel with a search query: the field owns the keys (↑↓ ↩ handled there).
+        if state.activeOverlay == .calendar && !state.panelQuery.isEmpty {
+            return false
+        }
+
+        // Calendar keyboard navigation (other keys type into the panel's search field)
         if state.activeOverlay == .calendar && !mods.contains(.command) {
             switch keyCode {
             case 123: state.moveCalendar(days: -1); return true // Left
@@ -170,7 +222,7 @@ final class VersoAppDelegate: NSObject, NSApplicationDelegate {
                 state.goTo(state.calendarSelected)
                 return true
             default:
-                return true
+                return false
             }
         }
 
@@ -214,13 +266,18 @@ final class VersoAppDelegate: NSObject, NSApplicationDelegate {
 struct RootView: View {
     @Bindable var state: AppState
 
+    /// The only thing a window may show while the journal is locked (or a password is changing).
+    static func showsLockScreen(_ state: AppState) -> Bool {
+        !state.isUnlocked || state.pwMode == .changeOld || state.pwMode == .changeNew
+    }
+
     var body: some View {
         let p = state.palette
 
         ZStack {
             p.bg.ignoresSafeArea()
 
-            if !state.isUnlocked || state.pwMode == .changeOld || state.pwMode == .changeNew {
+            if Self.showsLockScreen(state) {
                 LockView(state: state)
                     .transition(.opacity)
             } else {
@@ -253,6 +310,15 @@ struct RootView: View {
                 case .shortcuts:
                     ShortcutsOverlayView(state: state)
                         .transition(.opacity)
+                case .walkthrough:
+                    WalkthroughView(state: state)
+                        .transition(.opacity)
+                case .prompt:
+                    VStack {
+                        PromptPickerView(state: state)
+                        Spacer()
+                    }
+                    .transition(.opacity)
                 }
             }
 
@@ -300,6 +366,10 @@ struct VersoMacApp: App {
         Window("Verso", id: "main") {
             RootView(state: state)
                 .frame(minWidth: 540, minHeight: 500)
+                .background(MainWindowReader { win in
+                    appDelegate.state = state
+                    appDelegate.watchMainWindow(win)
+                })
                 .onAppear {
                     appDelegate.state = state
                     appDelegate.configureMainWindowAppearance()
@@ -451,6 +521,14 @@ struct VersoMacApp: App {
                 }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
                 .disabled(!state.isUnlocked || state.currentDay != .today())
+
+                Divider()
+
+                Button("Prompt Me…") {
+                    state.togglePromptPicker()
+                }
+                .keyboardShortcut("j", modifiers: [.command, .shift])
+                .disabled(!state.isUnlocked)
             }
 
             // View menu
@@ -529,6 +607,11 @@ struct VersoMacApp: App {
 
             // Help menu
             CommandGroup(replacing: .help) {
+                Button("Welcome to Verso…") {
+                    state.openWalkthrough()
+                }
+                .disabled(!state.isUnlocked)
+
                 Button("Keyboard Shortcuts") {
                     state.toggleShortcuts()
                 }
@@ -539,6 +622,29 @@ struct VersoMacApp: App {
 
         Settings {
             SettingsView(state: state)
+        }
+    }
+}
+
+/// Hands back the NSWindow hosting the main SwiftUI view as soon as it is attached.
+struct MainWindowReader: NSViewRepresentable {
+    var onWindow: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> ReaderView {
+        let v = ReaderView()
+        v.onWindow = onWindow
+        return v
+    }
+
+    func updateNSView(_ nsView: ReaderView, context: Context) {
+        nsView.onWindow = onWindow
+    }
+
+    final class ReaderView: NSView {
+        var onWindow: ((NSWindow) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { onWindow?(window) }
         }
     }
 }

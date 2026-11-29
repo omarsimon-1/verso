@@ -6,6 +6,9 @@ import VersoCore
 struct DayPageView: View {
     @Bindable var state: AppState
     @State private var isHoveringDate: Bool = false
+    @State private var isHoveringPrompt: Bool = false
+    /// Off-screen snapshots cannot hover; this forces the brightened header.
+    var forceHeaderHover: Bool = false
     @State private var isDropTargeted: Bool = false
 
     var body: some View {
@@ -67,32 +70,67 @@ struct DayPageView: View {
 
     @ViewBuilder
     private func dateHeader(p: VersoPalette, px: CGFloat) -> some View {
+        let lit = isHoveringDate || forceHeaderHover
         HStack(spacing: 0) {
-            Text(state.currentDay.headerTitle)
-                .font(VersoTypography.monoFont(size: max(11, px - 2)))
-                .foregroundStyle(p.muted)
-            Text("≡")
-                .font(VersoTypography.monoFont(size: px))
-                .foregroundStyle(p.muted)
-                .padding(.horizontal, 10)
-                .opacity(isHoveringDate ? 1.0 : 0.0)
-                .animation(.easeInOut(duration: 0.12), value: isHoveringDate)
+            HStack(spacing: 0) {
+                Text(state.currentDay.headerTitle)
+                    .font(VersoTypography.monoFont(size: max(11, px - 2)))
+                    .foregroundStyle(lit ? p.fg.opacity(0.85) : p.muted)
+                // Always visible; hovering the date row brightens it.
+                Text("≡")
+                    .font(VersoTypography.monoFont(size: px, weight: lit ? .semibold : .regular))
+                    .foregroundStyle(lit ? p.fg : p.muted)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 1)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(lit ? p.rowSelected : Color.clear)
+                    )
+                    .padding(.leading, 6)
+                    .help("Calendar, totals and search (⇧⌘M)")
+            }
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                isHoveringDate = hovering
+            }
+            .onTapGesture {
+                state.toggleCalendar()
+            }
+            .animation(.easeInOut(duration: 0.12), value: lit)
             Spacer(minLength: 8)
             if state.isDemo {
                 Text("demo journal")
                     .font(VersoTypography.monoFont(size: max(10, px - 3)))
                     .foregroundStyle(p.muted.opacity(0.65))
+                    .padding(.trailing, state.currentDay == .today() ? 12 : 0)
+            }
+            if state.currentDay == .today() {
+                promptButton(p: p)
             }
         }
         .padding(.top, 36)
         .padding(.bottom, 20)
-        .contentShape(Rectangle())
-        .onHover { hovering in
-            isHoveringDate = hovering
+    }
+
+    private func promptButton(p: VersoPalette) -> some View {
+        Button {
+            state.togglePromptPicker()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "text.bubble")
+                    .font(.system(size: 11, weight: .medium))
+                Text(state.isPrompting ? "asking…" : "prompt me")
+                    .font(VersoTypography.monoFont(size: 11))
+            }
+            .foregroundStyle(isHoveringPrompt ? p.fg : p.fg.opacity(0.7))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(isHoveringPrompt ? p.rowSelected : Color.clear))
+            .overlay(Capsule().stroke(isHoveringPrompt ? p.fg.opacity(0.4) : p.rule, lineWidth: 1))
         }
-        .onTapGesture {
-            state.toggleCalendar()
-        }
+        .buttonStyle(.plain)
+        .onHover { isHoveringPrompt = $0 }
+        .help("A question from your past entries (⇧⌘J)")
     }
 
     @ViewBuilder
@@ -194,8 +232,8 @@ struct DraftEntryView: View {
         let px = CGFloat(state.fontSize)
 
         VStack(alignment: .leading, spacing: 0) {
-            if !state.draftEntry.stampLabel.isEmpty {
-                Text(state.draftEntry.stampLabel)
+            if !state.draftStampLabel.isEmpty {
+                Text(state.draftStampLabel)
                     .font(VersoTypography.monoFont(size: max(10, px - 3)))
                     .foregroundStyle(p.muted)
                     .padding(.bottom, 4)
@@ -224,6 +262,16 @@ struct DraftEntryView: View {
                 },
                 onActivity: {
                     state.recordActivity()
+                },
+                writingAssistance: state.writingAssistance,
+                onUndoFinish: {
+                    state.undoFinishEntry(currentMarkdown: state.draftEntry.text)
+                },
+                canUndoFinish: {
+                    state.canUndoFinish
+                },
+                onRefusedText: {
+                    state.setStatus("Only words you type go in Verso — text from other apps isn't pasted. Photos and videos are fine.")
                 },
                 measuredHeight: $height
             )

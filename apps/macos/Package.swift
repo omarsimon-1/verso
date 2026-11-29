@@ -39,6 +39,11 @@ let package = Package(
             path: "Sources/SeedDemo"
         ),
         .testTarget(
+            name: "VersoAppTests",
+            dependencies: ["VersoApp", "VersoCore"],
+            path: "Tests/VersoAppTests"
+        ),
+        .testTarget(
             name: "VersoCoreTests",
             dependencies: ["VersoCore"],
             path: "Tests/VersoCoreTests"
