@@ -262,6 +262,34 @@ struct VersoCoreTests {
         #expect(searchPublic.status == 0)
         #expect(searchPublic.stdout.contains("Public harbour note"))
 
+        // Verify `verso mcp` stdio JSON-RPC against live socket server
+        let mcpBin = repoRoot().appendingPathComponent("target/aarch64-apple-darwin/release/verso")
+        let mcpProc = Process()
+        mcpProc.executableURL = mcpBin
+        mcpProc.arguments = ["mcp"]
+        var mcpEnv = ProcessInfo.processInfo.environment
+        for (k, v) in env { mcpEnv[k] = v }
+        mcpProc.environment = mcpEnv
+        let inPipe = Pipe()
+        let outPipe = Pipe()
+        mcpProc.standardInput = inPipe
+        mcpProc.standardOutput = outPipe
+        try mcpProc.run()
+        let reqs = """
+        {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}
+        {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+        {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"journal_search","arguments":{"query":"harbour"}}}
+        {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"journal_search","arguments":{"query":"secret"}}}
+        """ + "\n"
+        inPipe.fileHandleForWriting.write(Data(reqs.utf8))
+        inPipe.fileHandleForWriting.closeFile()
+        mcpProc.waitUntilExit()
+        let mcpOut = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        #expect(mcpProc.terminationStatus == 0)
+        #expect(mcpOut.contains("\"journal_search\""))
+        #expect(mcpOut.contains("Public harbour note"))
+        #expect(!mcpOut.contains("Top secret diary line"))
+
         // Lock clears state
         try server.updateState(vault: nil, entries: [])
         let relocked = try runCLI(["status"], env: env)
