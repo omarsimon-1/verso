@@ -5,42 +5,34 @@
   </picture>
 </h1>
 
-A private daily journal for Omarchy. Just a cursor and text.
+A simple, private daily journal. It's feature rich, with nothing superfluous. 
 
-Verso opens to today, timestamps what you write, and keeps everything
-encrypted on your own disk. There are no toolbars, no sidebars and no
-accounts. Every feature is a keystroke away and invisible until you ask for it.
+Verso keeps everything encrypted on your own disk. There's no account creation, no cloud syncing, your data is entirely your own. 
 
 ![A day in Verso: entries, a photo and a clip](assets/screenshots/day.png)
 
 ## Why it exists
 
-Most journaling apps are either a web page pretending to be an app, or a
-note-taking system with a journal bolted on. Verso does one thing: it gets
-out of the way so you write. It is a native Rust and GTK4 app, opens instantly,
-and works fully offline.
+Most journaling apps are just note taking apps. Verso does one thing: it gets
+out of the way so you write. It is a native Rust and GTK4 app, it's whip fast,
+and it works fully offline.
 
 ## Writing
 
 - **A page per day.** Open the app and type. Each entry is stamped with the
   time of its first words. Ctrl+Enter finishes it and starts the next, so a day
-  reads as a series of dated thoughts separated by a hairline rule.
+  reads as a series of date, time, and geo stamped thoughts.
 - **Append-only.** A finished entry is final. The journal is an honest record
-  of what you thought at the time, not a document you keep polishing.
+  of what you thought at the time, not a document you keep polishing. It allows no revisions of prior entries. 
 - **Rich text with no visible markup.** Bold, italic, strikethrough, code,
-  headings, quotes and bullet lists are all keyboard shortcuts. You never see an
-  asterisk or a pound sign while writing.
+  headings, quotes and bullet lists are all supported via keyboard shortcut. 
 - **Dividers.** Ctrl+Shift+D drops a short rule mid-entry, for separating
-  personal thoughts from work musings inside one sitting.
-- **Georgia for your words.** Entries are set in Georgia (or Gelasio, its open
-  twin, when Georgia is not installed). Dates, times and menus use your system
-  monospace font, so the chrome matches your Omarchy setup and your writing
-  stands apart from it.
+  personal thoughts from work musings inside one session.
 - **Typewriter scrolling.** The line you are writing stays around mid-screen.
 - **Text size.** Ctrl+= and Ctrl+- resize everything, and the column scales
   with it.
-- **Light and dark.** Follows your system setting; Ctrl+D flips it. Entirely
-  monochrome either way.
+- **Light and dark.** Follows your system setting; Ctrl+D flips the theme. Entirely
+  monochrome.
 
 ![Writing, with a divider and a private section](assets/screenshots/writing.png)
 
@@ -53,8 +45,8 @@ place when you click them.
 
 ## Looking back
 
-- **Calendar.** Ctrl+M, or hover the date and click the `≡` that appears. Days
-  you wrote are bold, today is underlined, and arrow keys move through days,
+- **Calendar.** Ctrl+M, or click the `≡`. Days
+  you wrote are bolded, today is underlined, and arrow keys move through days,
   weeks and months with a preview of each day.
 - **Streaks and totals.** The same panel shows days written, words and
   characters for the month and for all time, plus your current and longest
@@ -85,7 +77,7 @@ place when you click them.
   fewer or more, down to a single character.
 - **Private sections.** Ctrl+Shift+H marks the section you are in as private:
   the text between two dividers, or the whole entry if it has none. Private
-  sections are never handed to agents.
+  sections are never visible to agents.
 
 ![Privacy mode shows only the last few characters](assets/screenshots/privacy.png)
 
@@ -93,7 +85,7 @@ place when you click them.
 
 - **Markdown export.** Ctrl+Shift+E, or `verso export <folder>`, writes one
   plain `YYYY-MM-DD.md` file per day plus a `media` folder. Open the result
-  directly in Obsidian or anything else.
+  directly in Obsidian or any other destination.
 - **Encrypted backup.** `verso backup <folder>` copies the vault as it is,
   still encrypted, and repeats automatically every time the journal locks.
 - **Sync between your machines.** `verso sync <host>` does a two-way sync
