@@ -1,6 +1,6 @@
 # Verso — agent guide
 
-> Project vault: read `~/obsidian/SWProjects/_AGENTS.md`; this project's folder is `~/obsidian/SWProjects/Verso/`.
+> Project vault: read `~/obsidian/SWProjects/_AGENTS.md`; this project's folder is `~/obsidian/SWProjects/Software/Verso/`.
 > `CLAUDE.md` and `GEMINI.md` are symlinks to this file. Global rules: `~/agents/AGENTS.md`.
 
 Verso is a private, local-only daily journal. Nothing is hosted: no account, no server, no telemetry.
